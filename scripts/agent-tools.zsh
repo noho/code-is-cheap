@@ -491,3 +491,105 @@ gpt-6-sol-x_codex_app() { _codex_agent_app gpt-6-sol-x "$@"; }
 gpt-6-sol-max_codex_app() { _codex_agent_app gpt-6-sol-max "$@"; }
 gpt-6-luna_codex_app()  { _codex_agent_app gpt-6-luna "$@"; }
 business_codex_app() { _codex_agent_app business "$@"; }
+
+_agy_agent_title() {
+  case "$1" in
+    neon)       print -r -- "AgyAgent-Neon" ;;
+    neon-x)     print -r -- "AgyAgent-Neon-X" ;;
+    carbon)     print -r -- "AgyAgent-Carbon" ;;
+    hydrogen)   print -r -- "AgyAgent-Hydrogen" ;;
+    hydrogen-x) print -r -- "AgyAgent-Hydrogen-X" ;;
+    *)          return 1 ;;
+  esac
+}
+
+_agy_agent_model() {
+  case "$1" in
+    neon)       print -r -- "gemini-4-neon-high" ;;
+    neon-x)     print -r -- "gemini-4-neon-xhigh" ;;
+    carbon)     print -r -- "gemini-4-carbon-high" ;;
+    hydrogen)   print -r -- "gemini-4-hydrogen-high" ;;
+    hydrogen-x) print -r -- "gemini-4-hydrogen-xhigh" ;;
+    *)          return 1 ;;
+  esac
+}
+
+_agy_agent_launch() (
+  emulate -L zsh
+  unsetopt xtrace verbose
+  if [[ -n "${AGENT_RUN_ERROR_FD:-}" ]]; then
+    # Command substitutions inherit traps; only this launch subshell owns errors.
+    local launch_subshell=$ZSH_SUBSHELL
+    TRAPEXIT() {
+      local launch_return=$?
+      if (( ZSH_SUBSHELL == launch_subshell )); then
+        print -r -u${AGENT_RUN_ERROR_FD} -- "launcher returned before native exec (exit $launch_return)"
+      fi
+    }
+  fi
+  local agent_id="$1"
+  shift
+
+  local title="$(_agy_agent_title "$agent_id")" || return 1
+  local model_slug="$(_agy_agent_model "$agent_id")" || return 1
+  local set_title=false
+  local full_access=false
+  local -a agy_args=()
+
+  while (( $# > 0 )); do
+    case "$1" in
+      --) agy_args+=("$@"); break ;;
+      --full-access) full_access=true; shift ;;
+      --title)
+        set_title=true
+        shift
+        if (( $# > 0 )); then
+          title="$1"
+          shift
+        fi
+        ;;
+      *)
+        agy_args+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [[ "$full_access" == true ]]; then
+    local arg normalized
+    for arg in "${agy_args[@]}"; do
+      [[ "$arg" == -- ]] && break
+      normalized="$arg"
+      [[ "$normalized" == --* ]] && normalized="${normalized#-}"
+      case "$normalized" in
+        -sandbox=0|-sandbox=f|-sandbox=F|-sandbox=false|-sandbox=FALSE|-sandbox=False)
+          ;;
+        -mode|-mode=*|-sandbox|-sandbox=*)
+          print -u2 -- "--full-access conflicts with --mode/--sandbox"; return 2 ;;
+      esac
+    done
+  fi
+
+  _agent_tools_scrub_credentials || return 1
+  if [[ "$set_title" == true && -n "${TMUX:-}" ]] && command -v tmux >/dev/null 2>&1; then
+    tmux select-pane -T "$title" >/dev/null 2>&1 || true
+  fi
+
+  local -a launch_args=(--model "$model_slug")
+  [[ "$full_access" == true ]] && launch_args+=(--dangerously-skip-permissions)
+  launch_args+=("${agy_args[@]}")
+
+  if [[ -n "${AGENT_RUN_ERROR_FD:-}" ]]; then
+    local helper
+    helper="$(_agent_tools_connection_helper)" || return 1
+    exec python3 "$helper" --exec-native -- agy "${launch_args[@]}"
+  else
+    command agy "${launch_args[@]}"
+  fi
+)
+
+neon_agy()       { _agy_agent_launch neon "$@"; }
+neon-x_agy()     { _agy_agent_launch neon-x "$@"; }
+carbon_agy()     { _agy_agent_launch carbon "$@"; }
+hydrogen_agy()   { _agy_agent_launch hydrogen "$@"; }
+hydrogen-x_agy() { _agy_agent_launch hydrogen-x "$@"; }

@@ -1,11 +1,11 @@
 ---
 name: sub-agents
-description: "通过 claude-agent-run 或 codex-agent-run 启动外部子 Agent，派发独立或并行任务，等待退出并取得最终答复。需要时可选用 canary、产物检查及 macOS 禁读隔离。"
+description: "通过 claude-agent-run、codex-agent-run 或 agy-agent-run 启动外部子 Agent，派发独立或并行任务，等待退出并取得最终答复。需要时可选用 canary、产物检查及 macOS 禁读隔离。"
 ---
 
 # Sub Agents
 
-通过 runner 子进程调用外部 Claude Code / Codex 子 Agent。普通任务直接派发，等待实际退出，读取汇总里的
+通过 runner 子进程调用外部 Claude Code / Codex / Antigravity (`agy`) 子 Agent。普通任务直接派发，等待实际退出，读取汇总里的
 最终答复，并按任务需要使用或核对成果。项目明确要求的审核、取证和工作流规则仍然适用。
 
 ## 直接调用
@@ -14,14 +14,18 @@ description: "通过 claude-agent-run 或 codex-agent-run 启动外部子 Agent�
 | --- | --- | --- |
 | Claude Code | `claude-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash local hy` |
 | Codex | `codex-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy local gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business` |
+| Antigravity (`agy`) | `agy-agent-run` | `neon neon-x carbon hydrogen hydrogen-x` |
 
 Astra 与 Sol 均提供默认 high、`-x` xhigh 和 `-max` max 三档；Sol 上游为 `gpt-6.1-sol`。这些 provider 使用订阅登录，不需要 API key 或 shim；`business` 同步 Sol 默认 high，Luna 保持 max。旧 `gpt-6-astra-xhigh` 不再是受支持的 runner provider。
+
+Antigravity (`agy`) 使用本机 `agy` 登录态（如 Google AI Ultra / Pro 订阅），不需要 API key 或 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若任务正文以 `/` 开头且需按纯字面发送，可透传 `-- --disable-slash-commands`。
 
 每次显式传 `--cwd` 的 workspace 绝对路径，避免依赖总控当前目录。接口不熟悉时查看所选 runner 的 `--help` / `--list-providers`。
 
 ```bash
 codex-agent-run --provider mimo --cwd /absolute/workspace --prompt-file /absolute/task.md
 claude-agent-run --provider ds-flash --cwd /absolute/workspace --prompt "检查 src/parser.py 对空输入的处理，只报告发现，不修改文件。"
+agy-agent-run --provider neon-x --cwd /absolute/workspace --prompt-file /absolute/task.md
 ```
 
 runner 自动检查所选 provider、workspace、任务输入、launcher 及输出路径；非 Git workspace 的 Codex 自动追加
@@ -50,6 +54,7 @@ Codex `--last-message`，这些必须是新文件；显式 `-` 仅用于 `--deta
   返回 session_id 时，用对应 `write_stdin` 收集，直到取得退出码。
 - Claude 总控：以独立裸 runner 命令调用 Bash，使其命中 `sandbox.excludedCommands`；准备工作在之前完成。
   后台运行用 `run_in_background: true`，用托管任务句柄/完成通知收集。不要用 shell `&`、管道或复合命令派发。
+- Antigravity (`agy`) 总控：通过 `run_command` 在默认沙箱外执行（`BypassSandbox: true`），以独立命令派发并等待托管任务完成通知。
 
 并行任务各有独立托管调用和日志。可读输入可以共享；写范围重叠或有数据依赖时串行，或先明确互不重叠的 ownership。
 
@@ -75,11 +80,11 @@ schema version **2** 只包含：
 
 - `schema_version=2`、`source=subagent_report`、`runtime`、`provider`：所选交互身份。
 - `runtime_exit_code`、`final_answer`：实际原生退出和完整原生 final，无长度限制或截断元数据，保留 Unicode/空白。
-  Codex 最后一条 completed agent message 提供 final；Claude 唯一根 result 字符串提供 final。
-  缺失/非文本/歧义时为 null，观测到空字符串仍为空；中间/嵌套 assistant 或 result 不回填。部分文本保留在日志。
-- `session_id`、`terminal`：实测原生身份、终态 type/subtype，缺失/冲突为 null；ID 不代表临时会话已保存。
+  Codex 最后一条 completed agent message 提供 final；Claude 唯一根 result 字符串提供 final；Antigravity (`agy`) 唯一 `result` 事件的 `result.response` 提供 final。
+  缺失/非文本/歧义时为 null，观测到空字符串仍为空；中间/嵌套 assistant、`text_delta` 或 result 不回填。部分文本保留在日志。
+- `session_id`、`terminal`：实测原生身份、终态 type/subtype/status，缺失/冲突为 null；ID 不代表临时会话已保存。
 - `wall_clock_seconds`：启动到调用收集器的实测时间，含 setup/runtime/附加 final 处理，不含序列化和调用方等待。
-  `usage` 仅保留单一终态原始用量；`runtime_metrics` 保留 Claude 实测时长/费用/modelUsage，不累加流式片段。
+  `usage` 仅保留单一终态原始用量；`runtime_metrics` 保留 Claude 实测时长/费用/modelUsage 或 `agy` 实测 `duration_seconds`/`num_turns`，不累加流式片段。
   缺失为 null/空对象，真实零值保留；原生失败终态有真实统计也保留。
 - `logs`：`output`、`stderr` 和可选 `last_message` 的绝对路径。
 - `diagnostics`：单一 `{message, path, line}` 事实列表。warning 文本不判断、不分类、不过滤、不改写，原文带来源保留。
@@ -109,7 +114,7 @@ exec 前 setup 错误返回 2，不伪造原生退出或 report；stderr 记录�
 - `sub-agent-preflight`：可选的提前 setup 检查及命令生成，默认自动 label，接受普通任务。
 - `--canary`（preflight）或成对 runner canary 参数：验证指定文件读取，不证明整项任务正确。
 - runner `--artifact`：显式检查本轮新建普通文件；通常直接用最终答复中的产物路径即可。
-- `agent-sandbox --deny-list`：macOS/srt 的外层禁读边界，由调用方列出禁止路径和已知副本。
+- `agent-sandbox --deny-list`：macOS/srt 的外层禁读边界（仅支持 Codex / Claude，不含 `agy`），由调用方列出禁止路径和已知副本。
 - `--full-access`：显式关闭内层沙箱及审批，本身没有任务级读取隔离。
 
 默认工具权限与 provider 配置保持原样；工具权限不能扩张用户授权或任务 scope。
@@ -122,5 +127,5 @@ exec 前 setup 错误返回 2，不伪造原生退出或 report；stderr 记录�
 原因不明时检查证据，不自动扩大权限或更换 provider。
 测量任务一旦启动，失败计入原批次，不能用重试结果替换或重试到成功；固定并发度。
 
-需要后续会话时首次使用 `--persist`，后续用返回的 session ID 配合 `--resume`（Codex 也有 `--resume-last`）。
-一次性任务无需持久化。外层禁读隔离不支持 resume 或中途追加输入。
+需要后续会话时首次使用 `--persist`，后续用返回的 session ID 配合 `--resume`（Codex 与 `agy` 也支持 `--resume-last`）。
+一次性任务无需持久化（注：`agy` CLI 每次新调用默认开启新会话，没有 `--no-session-persistence` 选项，`agy-agent-run` 接受 `--no-persist` 仅作接口兼容）。外层禁读隔离不支持 resume 或中途追加输入。

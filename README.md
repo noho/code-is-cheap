@@ -17,7 +17,7 @@ See the launcher table below for the commands available in each runtime.
 ### Replace built-in subagents with the sub-agents SKILL
 
 Different models suit different tasks. Built-in subagents are constrained by the model choices and routing offered by
-their runtime. The `sub-agents` skill launches external agents through `claude-agent-run` / `codex-agent-run`, letting an
+their runtime. The `sub-agents` skill launches external agents through `claude-agent-run` / `codex-agent-run` / `agy-agent-run`, letting an
 Orchestrator choose the provider and runtime for each task in place of built-in subagent dispatch.
 
 More importantly, large AI workflows consume many tokens, and not every step needs an expensive model.
@@ -72,7 +72,7 @@ targets for project code. Edit and validate sources here, then sync them out. Th
 | `planreview` | Adversarial review of important contract, architecture, migration or state-machine decisions, or an explicitly requested plan review. |
 | `deepreview` | You want strict code review of current workspace changes, a GitHub PR, or the whole repository. |
 | `tmux-agents` | Defines tmux communication only: Agent CLI type, `/skill` vs `$skill`, pane discovery, clear/session rules, `tmux-cli send/wait_idle/capture`, and send-safety rules. It does not assign roles. |
-| `sub-agents` | Launches external Claude Code or Codex child agents through runner subprocesses, validates structured results, and supports isolated parallel dispatch without assigning roles. |
+| `sub-agents` | Launches external Claude Code, Codex, or Antigravity (`agy`) child agents through runner subprocesses, validates structured results, and supports isolated parallel dispatch without assigning roles. |
 
 ## Demo
 
@@ -289,14 +289,14 @@ There is no resume, dynamic input delivery or native argument passthrough in an 
 
 If `install.sh` completed successfully, skip the manual deployment steps in this section: it has deployed the launchers/runners and model cards and configured shell loading. You still need to set API keys and any custom URLs as described above, then run `source ~/.zshrc` (or open a new shell) to load the launchers; also reopen Agent sessions to reload skills. The optional `business` profile and local models still require their account home or local service to be prepared separately. The steps below are for manual installation or later updates.
 
-The versioned sources are `scripts/agent-tools.zsh`, `scripts/claude-agent-run`, and `scripts/codex-agent-run`. Their
+The versioned sources are `scripts/agent-tools.zsh`, `scripts/claude-agent-run`, `scripts/codex-agent-run`, and `scripts/agy-agent-run`. Their
 installed copies live under `~/.config/zsh` and `~/.local/bin`; edit the repository sources and sync them rather than
 editing installed copies.
 `sync-agent-tools.sh` also installs the URL helper, default URL resources and the manual legacy recovery tool `repair-codex-reasoning-history.py` to `~/.local/bin`.
 
 Prerequisites:
 
-- `zsh`, `claude`, `codex`, `jq`, and `curl` are available on `PATH`.
+- `zsh`, `claude`, `codex`, `jq`, and `curl` are available on `PATH` (`agy` is optional and required only when invoking `*_agy` launchers or `agy-agent-run`, using your authenticated local Antigravity CLI login).
 - `python3` 3.11 or newer is required for URL resolution, connection helpers/runners and the standalone manual legacy recovery tool; `agent-endpoint.py` must be on `PATH` alongside the runners.
 - `~/.local/bin` is on `PATH` so the child-agent runners can be invoked by name.
 - The selected cloud runtime has a nonempty `api_key` in the private connection JSON.
@@ -330,8 +330,10 @@ Available launchers:
 | Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `local`, `hy` | `<agent-id>_claude [args...]` |
 | Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `local`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business` | `<agent-id>_codex [args...]` |
 | Codex app | Same as Codex CLI | `<agent-id>_codex_app [workspace]` |
+| Antigravity (`agy`) | `neon`, `neon-x`, `carbon`, `hydrogen`, `hydrogen-x` | `<agent-id>_agy [args...]` |
 
-Pass `--title` to a CLI launcher to set a stable tmux pane title such as `ClaudeAgent-DS-Flash` or `CodexAgent-GPT-6-Astra`.
+Pass `--title` to a CLI launcher to set a stable tmux pane title such as `ClaudeAgent-DS-Flash`, `CodexAgent-GPT-6-Astra`, or `AgyAgent-Neon`.
+Antigravity (`agy`) launchers and `agy-agent-run` use your local `agy` CLI account login (such as Google AI Ultra / Pro), requiring no API key in `endpoints.json` and no shim: `neon` / `neon-x` select `gemini-4-neon-high` / `gemini-4-neon-xhigh`, `carbon` selects `gemini-4-carbon-high`, and `hydrogen` / `hydrogen-x` select `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`. Slash commands and skills stay enabled by default in `agy-agent-run`; pass `-- --disable-slash-commands` when sending literal prompts that start with `/`.
 `hy` uses `hy4` for Claude and Codex; `hy_codex`, `hy_codex_app` and runner alias `hunyuan` select the Hy card. The direct factory Codex base is `https://tokenhub.tencentmaas.com/v1` (shim port 8796). A bounded native workflow on 2026-11-05 completed real tool continuation and automatic review; this is runtime integration evidence, not an availability or capability guarantee. Hy uses repository-authored text-only compatibility metadata, `high` effort and the ordinary 1048576 / 786432 context/compact configuration; those limits were not measured. Its independently bundled guardian preserves native security metadata with existing direct/non-Lite transport.
 
 Token Plan override examples below replace the complete URL/model/key tuple; keys are placeholders. Current tested Plan credentials return HTTP 403 / `403001` (package disabled or invocation permission missing), which is an account permission blocker, not demonstrated Hy incompatibility. Enable only with a permitted account. Install both updated endpoint factories to activate `override.hy.codex`. Helpers with runtime rename support ignore overrides for runtimes absent from their installed factory; historical helpers may reject the whole document instead. Unknown runtimes in `default` still fail. Keep private endpoints outside Git.
@@ -363,6 +365,7 @@ For non-interactive child-agent calls, use the installed runner commands:
 claude-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md
 codex-agent-run --provider gpt-6-astra --cwd /path/to/workspace --prompt-file task.md
 codex-agent-run --provider gpt-6-astra-x --cwd /path/to/workspace --prompt-file task.md
+agy-agent-run --provider neon-x --cwd /path/to/workspace --prompt-file task.md
 ```
 
 The runners accept prompts through `--prompt`, `--prompt-file`, positional text, or stdin, and support output files,
@@ -392,12 +395,13 @@ are created. The token is never printed or embedded in the prompt.
 After actual runtime exit, the runner returns one schema-v2 JSON report on stdout with `final_answer`, diagnostics, full log
 paths and statistics. `--output` / `--stderr` retain raw logs, even when stdout returns the summary; omitted destinations
 get private files. Explicit `-` destinations (`--output`, `--stderr`, Codex `--last-message`) require `--detail`;
-collected mode rejects them instead of silently replacing them. Claude uses stream-json internally. Wait for the managed process handle's exit, then consume the final
+collected mode rejects them instead of silently replacing them. Claude and Antigravity (`agy`) use stream-json internally. Wait for the managed process handle's exit, then consume the final
 answer and task artifacts. This adds no mid-run channel or automatic completion notification.
 
 ```bash
 codex-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md
 claude-agent-run --provider ds-flash --cwd /path/to/workspace --prompt-file task.md
+agy-agent-run --provider neon --cwd /path/to/workspace --prompt-file task.md
 # Raw output and original redirection behavior:
 codex-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md --detail
 ```
@@ -414,8 +418,8 @@ Collected schema version **2** has these fields:
 | --- | --- |
 | `schema_version`, `source`, `runtime`, `provider` | `2`, `subagent_report`, selected runtime/provider. |
 | `runtime_exit_code`, `final_answer` | Actual native exit and **full, untruncated** native text, preserving whitespace and Unicode. |
-| `session_id`, `terminal` | Observed native identity and terminal type/subtype; null when unavailable/ambiguous. |
-| `wall_clock_seconds`, `usage`, `runtime_metrics` | Measured time to collection invocation; single-terminal native totals and Claude duration/cost/modelUsage. Missing values are null/empty, genuine zero remains zero; streaming fragments are not summed. |
+| `session_id`, `terminal` | Observed native identity and terminal type/subtype/status; null when unavailable/ambiguous. |
+| `wall_clock_seconds`, `usage`, `runtime_metrics` | Measured time to collection invocation; single-terminal native totals, Claude duration/cost/modelUsage, and Antigravity (`agy`) `duration_seconds`/`num_turns`. Missing values are null/empty, genuine zero remains zero; streaming fragments are not summed. |
 | `logs` | Absolute `output`, `stderr`, optional `last_message` paths. Raw partial material remains in logs. |
 | `diagnostics` | One list of `{message, path, line}` facts. Warning text is opaque and preserved verbatim with its source; wording never changes behavior. No severity/status classifier or text-based recovery inference. |
 | `checks` | `artifacts: [{path, exists, regular_file}]`; `canary: null` unless requested, otherwise `{proof_observed, proof_matches_expected, read_candidate_observed}`. Matching is null when no comparable proof is available. |
@@ -426,11 +430,11 @@ rollups. Use `runtime_exit_code`, `final_answer`, source diagnostics and `checks
 longer produce rejection exits. No replacement wrapper verdict exists. The collector itself exits 0 when it successfully
 serializes observations, including missing/malformed sources; its process exit is not task acceptance.
 
-Codex's latest completed agent message owns final; Claude's unique root `result` string owns final. Claude assistant
-text and nested results never substitute. Missing/nontext/ambiguous final is null; an observed empty string stays empty.
+Codex's latest completed agent message owns final; Claude's unique root `result` string owns final; Antigravity (`agy`)'s unique `result` event `result.response` string owns final. Claude assistant
+text, nested results, and `agy` partial `text_delta` fragments never substitute. Missing/nontext/ambiguous final is null; an observed empty string stays empty.
 An identifiable final remains available despite negative native metadata or unrelated damaged frames. Missing/conflicting
 identity or terminal is diagnostic information. Only explicitly persisted sessions can be resumed; an ID does not imply
-an ephemeral run was saved. Usage/metrics require an unambiguous native terminal.
+an ephemeral run was saved (`agy` CLI starts a fresh conversation for each new run and has no `--no-session-persistence` flag; `--no-persist` is accepted for runner parity). Usage/metrics require an unambiguous native terminal.
 
 Before native exec, argument/input/path/dependency/launcher failures return setup code 2, with cause and allocated log
 paths on stderr and no invented native report. If the wrapper cannot execute/serialize/write the primary result after
@@ -454,7 +458,7 @@ means no automatic extraction of final-answer paths. Paired `--canary-file` / `-
 nonempty regular inputs and a valid token before launch; preflight `--canary` supplies the pair. Proofs are standalone,
 unindented `CANARY=<token>` lines outside code blocks. A match and candidate read trace do not prove task correctness;
 secondary proof-line offsets are included in diagnostic messages. Under `agent-sandbox`, checks stay within existing
-boundaries. `text` output and Claude `json` are available with `--detail`.
+boundaries. `text` output and Claude/`agy` `json` are available with `--detail`. `agent-sandbox --deny-list` supports Codex and Claude only (`agy` is not supported).
 See [advanced sub-agent calls](skills/sub-agents/references/advanced.md) when selecting these capabilities.
 
 ## Codex Agent Profiles
@@ -803,7 +807,7 @@ It uses `tmux-cli send` + `wait_idle` + `capture` for agent-to-agent chat. `tmux
 
 ### Sub Agents
 
-Use `sub-agents` when the controller should launch external Claude Code or Codex child processes through the installed
+Use `sub-agents` when the controller should launch external Claude Code, Codex, or Antigravity (`agy`) child processes through the installed
 runners. The skill covers independent prompt context, explicit workspace, managed parallel execution, final-answer collection,
 and optional checks/isolation. The caller owns task-specific verification and decides continuations/retries under existing
 user/project authorization and routes. Runners do not automatically retry or switch providers.
@@ -825,6 +829,7 @@ The underlying commands are:
 ```bash
 claude-agent-run --provider <provider> --cwd <absolute-workspace> ...
 codex-agent-run --provider <provider> --cwd <absolute-workspace> ...
+agy-agent-run --provider <provider> --cwd <absolute-workspace> ...
 ```
 
 Independent tasks may run concurrently when their write ownership does not overlap. Runners collect execution evidence;
@@ -885,6 +890,7 @@ scripts/
   agent-tools.zsh
   claude-agent-run
   codex-agent-run
+  agy-agent-run
   compose-codex-app-config.py
   sub-agent-preflight
   sync-codex-providers.py
@@ -917,6 +923,7 @@ scripts/agent-tools.zsh
 scripts/claude-agent-run
 scripts/agent-run-result.py
 scripts/codex-agent-run
+scripts/agy-agent-run
 scripts/compose-codex-app-config.py
 codex-agent/model-providers.toml
 codex-agent/profiles/<agent-id>/config.toml
