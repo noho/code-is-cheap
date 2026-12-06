@@ -1291,9 +1291,29 @@ fi
                 file = bins / name
                 file.write_text(body)
                 file.chmod(0o755)
+            host_local_bin = Path.home() / ".local/bin"
+            host_path_entries = []
+            for idx, entry in enumerate(os.environ["PATH"].split(os.pathsep)):
+                if not entry:
+                    continue
+                entry_path = Path(entry)
+                if entry_path == host_local_bin:
+                    continue
+                if shutil.which("agy", path=entry):
+                    filtered = root / f"filtered-bin-{idx}"
+                    filtered.mkdir()
+                    for child in entry_path.iterdir():
+                        if child.name == "agy":
+                            continue
+                        (filtered / child.name).symlink_to(child)
+                    host_path_entries.append(str(filtered))
+                else:
+                    host_path_entries.append(entry)
+            clean_path = os.pathsep.join([str(bins), *host_path_entries])
+            self.assertIsNone(shutil.which("agy", path=clean_path))
             env = fixture_env(
                 HOME=str(home),
-                PATH=f"{bins}:{os.environ['PATH']}",
+                PATH=clean_path,
                 TEST_CATALOG=str(catalog_file),
                 TEST_PYTHON=sys.executable,
                 TEST_REPO=str(ROOT),
@@ -1317,6 +1337,7 @@ fi
             first = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(first.returncode, 0, first.stderr)
             assert_profiles_installed()
+            self.assertFalse((home / ".gemini").exists())
             endpoint = home / ".config/agent-tools/endpoints.json"
             keys = home / ".config/zsh/agent-tools.local.zsh"
             self.assertEqual(endpoint.stat().st_mode & 0o777, 0o600)
@@ -1339,6 +1360,9 @@ fi
                 keys.read_bytes(),
                 (home / ".zshrc").read_bytes(),
             )
+            agy_bin = home / ".local/bin/agy"
+            agy_bin.write_text("#!/bin/sh\nexit 0\n")
+            agy_bin.chmod(0o755)
             second = subprocess.run(command, env=env, capture_output=True, text=True)
             self.assertEqual(second.returncode, 0, second.stderr)
             assert_profiles_installed()
@@ -1355,6 +1379,7 @@ fi
             self.assertTrue((home / ".local/bin/codex-agent-run").is_file())
             self.assertEqual((home / ".local/bin/agent-sandbox-launch.mjs").read_bytes(), (ROOT / "scripts/agent-sandbox-launch.mjs").read_bytes())
             self.assertTrue((home / ".claude/skills/sub-agents/SKILL.md").is_file())
+            self.assertTrue((home / ".gemini/config/skills/sub-agents/SKILL.md").is_file())
             self.assertTrue((home / ".codex/gpt-6-sol.config.toml").is_file())
             endpoint.unlink()
             direct = subprocess.run(

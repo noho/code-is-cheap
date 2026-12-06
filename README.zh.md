@@ -134,9 +134,9 @@ bash install-code-is-cheap.sh
 下载成功后再执行第二条命令。已有 checkout 可直接运行 `bash ./install.sh`。
 下载的安装脚本将仓库克隆到 `~/.local/share/code-is-cheap`；重复运行时对干净的 `main` checkout 执行 fast-forward 更新。可通过 `AGENT_INSTALL_DIR` 指定其它目录。
 
-脚本创建含 PyYAML 的独立校验环境（以后手动 sync 也会自动复用），安装 `claude-code-tools==1.29.1`，将 skills 同步到 `~/.codex/skills` 和 `~/.claude/skills`，部署启动函数、runner、模型卡，向 `~/.zshrc` 添加 PATH 和 launcher 加载入口，并安装 launchd shim 服务。`bash install.sh --no-service` 可跳过服务安装。脚本不安装 Codex/Claude CLI、不登录账号、不创建可选 business 账号 home，也不启动本地模型服务。
+脚本创建含 PyYAML 的独立校验环境（以后手动 sync 也会自动复用），安装 `claude-code-tools==1.29.1`，将 skills 同步到 `~/.codex/skills`、`~/.claude/skills`，并在检测到 Antigravity 时同步到 `~/.gemini/config/skills`，部署启动函数、runner、模型卡，向 `~/.zshrc` 添加 PATH 和 launcher 加载入口，并安装 launchd shim 服务。`bash install.sh --no-service` 可跳过服务安装。脚本不安装 Codex/Claude/Antigravity CLI、不登录账号、不创建可选 business 账号 home，也不启动本地模型服务。
 
-已有私有连接 JSON、Codex 登录和其它本机 Codex 设置会保留。安装后重新打开 Agent 会话以加载 skills，并运行 `source ~/.zshrc` 在当前 shell 加载启动函数。
+已有私有连接 JSON、Codex 登录和其它本机 Codex 设置会保留。安装后重新打开 Agent 会话（或在 Antigravity CLI 中运行 `/skills reload`）以加载 skills，并运行 `source ~/.zshrc` 在当前 shell 加载启动函数。
 
 ### 私有连接配置：default 和 override
 
@@ -882,7 +882,7 @@ tests/test_repair_codex_reasoning_history.py
 python3 -m unittest discover -s tests
 ```
 
-同步到本地 Codex / Claude homes：
+同步到本地 Codex / Claude / Antigravity homes：
 
 ```bash
 ./scripts/sync-skills.sh
@@ -900,7 +900,7 @@ python3 -m unittest discover -s tests
 ./scripts/sync-codex-agent.sh
 ```
 
-skill 同步脚本会先 validate，再把每个 skill 复制到已存在的本地目标目录。agent-tools 同步脚本以 `600` 权限把
+skill 同步脚本会先 validate，再把每个 skill 复制到已存在的本地目标目录（`~/.codex/skills`、`~/.claude/skills`、`~/.gemini/config/skills`）；当检测到本机存在 Antigravity（`~/.gemini/config`、`~/.gemini/antigravity-cli` 或 `PATH` 中的 `agy`）时，若 `~/.gemini/config/skills` 尚不存在会自动创建。在 Antigravity CLI 中可运行 `/skills reload` 或新开会话以加载更新后的 skills。agent-tools 同步脚本以 `600` 权限把
 启动函数安装到 `~/.config/zsh/agent-tools.zsh`，并以 `755` 权限把 runner 安装到 `~/.local/bin`。codex-agent
 同步脚本只更新共享 base `config.toml` 中带标记的 provider 块，把模型卡整文件写入共享 home
 （`~/.codex/<agent-id>.config.toml`），安装 shim 脚本与路由表，并重新生成不入仓库的 `model-catalogs/`。
