@@ -143,9 +143,9 @@ bash install-code-is-cheap.sh
 Run the second command only after the download succeeds. From an existing checkout, run `bash ./install.sh` instead.
 The downloaded installer clones to `~/.local/share/code-is-cheap`; rerunning it updates that clean `main` checkout with a fast-forward pull. Set `AGENT_INSTALL_DIR` to choose another checkout location.
 
-The installer creates a private validator environment with PyYAML (also reused automatically by later manual syncs), installs `claude-code-tools==1.29.1`, syncs skills to both `~/.codex/skills` and `~/.claude/skills`, deploys launchers/runners/model cards, adds PATH and launcher loading to `~/.zshrc`, and installs the launchd shim service. Use `bash install.sh --no-service` to skip service installation. It does not install the Codex/Claude CLIs, log in, create the optional business account home, or start a local model server.
+The installer creates a private validator environment with PyYAML (also reused automatically by later manual syncs), installs `claude-code-tools==1.29.1`, syncs skills to `~/.codex/skills`, `~/.claude/skills`, and (when Antigravity is detected) `~/.gemini/config/skills`, deploys launchers/runners/model cards, adds PATH and launcher loading to `~/.zshrc`, and installs the launchd shim service. Use `bash install.sh --no-service` to skip service installation. It does not install the Codex/Claude/Antigravity CLIs, log in, create the optional business account home, or start a local model server.
 
-Existing private connection JSON, Codex login and unrelated Codex settings are preserved. Reopen Agent sessions to reload skills, and run `source ~/.zshrc` to load launchers in the current shell.
+Existing private connection JSON, Codex login and unrelated Codex settings are preserved. Reopen Agent sessions (or run `/skills reload` in Antigravity CLI) to reload skills, and run `source ~/.zshrc` to load launchers in the current shell.
 
 ### Private connections: default and override
 
@@ -944,7 +944,7 @@ Check the provider registry sync and desktop migration paths:
 python3 -m unittest discover -s tests
 ```
 
-Sync to local Codex / Claude homes:
+Sync to local Codex / Claude / Antigravity homes:
 
 ```bash
 ./scripts/sync-skills.sh
@@ -962,7 +962,7 @@ Sync the Codex agent profiles, shim scripts and routes:
 ./scripts/sync-codex-agent.sh
 ```
 
-The skill sync validates first, then copies every skill directory to existing local targets. The agent-tools sync installs
+The skill sync validates first, then copies every skill directory to existing local targets (`~/.codex/skills`, `~/.claude/skills`, and `~/.gemini/config/skills`); when Antigravity is detected (`~/.gemini/config`, `~/.gemini/antigravity-cli`, or `agy` on `PATH`), `~/.gemini/config/skills` is created automatically if missing. In Antigravity CLI, run `/skills reload` or open a new conversation to reload updated skills. The agent-tools sync installs
 the launcher to `~/.config/zsh/agent-tools.zsh` with mode `600` and the runners to `~/.local/bin` with mode `755`.
 The codex-agent sync updates only the marked provider block in the shared base `config.toml`, writes each model card
 wholesale into the shared home (`~/.codex/<agent-id>.config.toml`), installs the shim scripts and routes, and regenerates

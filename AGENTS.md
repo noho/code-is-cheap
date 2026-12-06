@@ -10,11 +10,11 @@ These instructions apply to development of this repository.
 6. After final closeout passes, remind the user to sync to live and record the applicable sync commands in the closeout artifact. Run the following commands from the repository checkout containing the approved changes, selecting the scripts needed for the changed components. Live deployment requires user authorization.
 
    ```bash
-   ./scripts/sync-skills.sh       # Codex / Claude skills
+   ./scripts/sync-skills.sh       # Codex / Claude / Antigravity skills
    ./scripts/sync-agent-tools.sh  # Launchers, runners, and shared helpers
    ./scripts/sync-codex-agent.sh  # Codex profiles, catalogs, routes, and shim service
    ```
 
-   Reload interactive launcher functions with `source ~/.zshrc` or open a new shell after deploying them; reopen Agent sessions to load updated skills. Runner callers do not need to source `~/.zshrc` when the installed runner is already on `PATH`.
+   Reload interactive launcher functions with `source ~/.zshrc` or open a new shell after deploying them; reopen Agent sessions (or run `/skills reload` in Antigravity CLI) to load updated skills. Runner callers do not need to source `~/.zshrc` when the installed runner is already on `PATH`.
 
 These provider/runtime pairs are the default review routes for this repository, with the `ds-flash` Codex runtime backup allowed under the conditions above. Explicit user instructions for a task take precedence.
