@@ -10,11 +10,11 @@ PROGRAM_NAME="$(basename -- "$0")"
 usage() {
   cat <<'EOF'
 Usage:
-  sub-agent-preflight --runtime <claude|codex> --provider <name> --cwd <dir>
+  sub-agent-preflight --runtime <claude|codex|agy> --provider <name> --cwd <dir>
                       <--task <text>|--task-file <path>|--prompt-file <path>> [options]
 
 Required:
-  --runtime <claude|codex>   Selected runtime only; the other runtime is not required.
+  --runtime <claude|codex|agy> Selected runtime only; other runtimes are not required.
   --provider <name>         Canonical ID from the selected runner's --list-providers.
   --cwd <dir>               Existing workspace, resolved to an absolute path.
 
@@ -82,8 +82,8 @@ done
 
 
 case "$runtime" in
-  claude|codex) ;;
-  *) die_usage "--runtime must be claude or codex (got: $runtime)" ;;
+  claude|codex|agy) ;;
+  *) die_usage "--runtime must be claude, codex, or agy (got: $runtime)" ;;
 esac
 
 failures=()
@@ -247,14 +247,14 @@ status=ok
 command_line=""
 if [[ "$status" == ok ]]; then
   format=json
-  [[ "$runtime" != claude ]] || format=stream-json
+  [[ "$runtime" != claude && "$runtime" != agy ]] || format=stream-json
   dispatch_args=("$runner" --provider "$provider" --cwd "$workspace" --no-persist
     --output-format "$format" --output "$out_file" --stderr "$stderr_file"
     --prompt-file "$prompt_used")
   [[ "$canary" != true ]] || dispatch_args+=(--canary-file "$canary_file" --canary-expected "$canary_expected")
   if [[ "$runtime" == codex ]]; then
     dispatch_args+=(--last-message "$last_message_file")
-  else
+  elif [[ "$runtime" == claude ]]; then
     dispatch_args+=(--instance "$label")
   fi
   [[ "$full_access" != true ]] || dispatch_args+=(--full-access)
@@ -262,7 +262,10 @@ if [[ "$status" == ok ]]; then
     for artifact in "${artifacts[@]}"; do dispatch_args+=(--artifact "$artifact"); done
   fi
   if [[ -n "$deny_list" ]]; then
-    if ! command -v agent-sandbox >/dev/null 2>&1; then
+    if [[ "$runtime" == agy ]]; then
+      failures+=("agent-sandbox --deny-list 暂不支持 agy runtime")
+      status=fail
+    elif ! command -v agent-sandbox >/dev/null 2>&1; then
       failures+=("agent-sandbox 未安装（运行 scripts/sync-agent-tools.sh）")
       status=fail
     else

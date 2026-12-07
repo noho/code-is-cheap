@@ -8,7 +8,7 @@
 sub-agent-preflight --runtime codex --provider mimo --cwd /absolute/workspace --task-file /absolute/task.md
 ```
 
-只检查所选 runner 的 canonical provider、launcher、workspace 和所选 Codex 模型卡，不要求安装另一 runtime。
+只检查所选 runner（`claude` / `codex` / `agy`）的 canonical provider、launcher、workspace 和所选 Codex 模型卡，不要求安装其它 runtime。
 接受恰好一种 --task / --task-file / --prompt-file 非空白任务，不要求固定小节。自动 label 为 task-<fresh run suffix>；
 显式 --label 可用字母、数字、下划线、点和连字符，但不能是 . 或 ..。不同 run_dir 可重复使用显式 label。
 输出 key=value，包括 setup_status、私有 run_dir、生成 prompt/log 路径和经过 shell quoting 的 command。
@@ -62,7 +62,7 @@ sub-agent-preflight --runtime codex --provider mimo --cwd /absolute/workspace \
   --task-file /absolute/task.md --deny-list /absolute/denied.json
 ```
 
-预检生成 `agent-sandbox ... -- codex-agent-run ... --full-access ...` 命令；Claude 同样通过对应 runner。
+预检生成 `agent-sandbox ... -- codex-agent-run ... --full-access ...` 命令；Claude 同样通过对应 runner。`agent-sandbox --deny-list` 当前仅支持 Codex 和 Claude，不支持 `agy`（预检会显式拒绝）。
 也可显式用 `agent-sandbox --cwd /absolute/workspace --deny-list /absolute/denied.json -- <runner> ...`。
 封装隐含 `--full-access --no-persist`，固定本次文件系统策略。它不支持 resume、native 参数透传、stdin prompt、动态投递或追加 prompt。必须恰好一个非空 `--prompt` 或普通
 `--prompt-file`，启动前复制到受写保护的状态；随后关闭 stdin。

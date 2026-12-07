@@ -16,7 +16,7 @@ GPT/business profiles 保持使用 Codex 账号登录与模型卡；各 runtime 
 ### sub-agents SKILL 代替内置子 Agent
 
 不同模型擅长不同的任务，内置子 Agent 的选择范围与路由方式受所在 runtime 限制。
-`sub-agents` 通过 `claude-agent-run` / `codex-agent-run` 启动外部子 Agent，让 Orchestrator 按任务选择 provider 和 runtime，
+`sub-agents` 通过 `claude-agent-run` / `codex-agent-run` / `agy-agent-run` 启动外部子 Agent，让 Orchestrator 按任务选择 provider 和 runtime，
 替代工作流中的内置子 Agent 派发方式。
 
 更重要的是，大规模 AI workflow 会消耗大量 token，没有必要让所有步骤都使用昂贵模型。
@@ -63,7 +63,7 @@ merge、approve、mark ready for review、request reviewers、delete branch、�
 | `planreview` | 对重要契约、架构、迁移或状态机决策，以及显式指定的 plan 做 adversarial review。 |
 | `deepreview` | 需要严格 review 当前 workspace 改动、GitHub PR 或整个仓库。 |
 | `tmux-agents` | 只定义 tmux 通信：Agent CLI 类型、`/skill` vs `$skill`、pane discovery、clear/session 规则、`tmux-cli send/wait_idle/capture` 和发送安全规则。它不分配角色。 |
-| `sub-agents` | 通过 runner 子进程启动外部 Claude Code 或 Codex 子 Agent，校验结构化结果，并支持隔离的并行派发；它不分配角色。 |
+| `sub-agents` | 通过 runner 子进程启动外部 Claude Code、Codex 或 Antigravity (`agy`) 子 Agent，校验结构化结果，并支持隔离的并行派发；它不分配角色。 |
 
 ## 使用演示
 
@@ -266,13 +266,13 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 
 如果已成功运行 `install.sh`，可跳过本节的手动部署步骤：安装器已部署 launcher/runner、模型卡并配置 shell 加载入口。仍需按上一节填写 API key 和可选的自定义 URL，并执行 `source ~/.zshrc`（或打开新 shell）以加载启动函数；另需重新打开 Agent 会话以加载 skills。使用可选的 `business` 或本地模型时，仍需自行准备对应账号 home 或本地服务。下面的步骤用于手动安装或后续更新。
 
-受版本控制的真源是 `scripts/agent-tools.zsh`、`scripts/claude-agent-run` 和 `scripts/codex-agent-run`，安装副本位于
+受版本控制的真源是 `scripts/agent-tools.zsh`、`scripts/claude-agent-run`、`scripts/codex-agent-run` 和 `scripts/agy-agent-run`，安装副本位于
 `~/.config/zsh` 和 `~/.local/bin`。应修改仓库真源并重新同步，不要直接编辑安装副本。
 `sync-agent-tools.sh` 还会把 URL helper、默认 URL 资源和手动旧版恢复工具 `repair-codex-reasoning-history.py` 安装到 `~/.local/bin`。
 
 前置要求：
 
-- `zsh`、`claude`、`codex`、`jq` 和 `curl` 已在 `PATH` 中。
+- `zsh`、`claude`、`codex`、`jq` 和 `curl` 已在 `PATH` 中（`agy` 为可选依赖，仅在调用 `*_agy` 启动函数或 `agy-agent-run` 时需要，并复用本机已登录的 Antigravity CLI 账号）。
 - URL 读取、连接 helper/runner 和独立的手动旧版恢复工具需要 `python3` 3.11 或更新版本；`agent-endpoint.py` 应与其它 runner 一起在 `PATH` 中。
 - `~/.local/bin` 已在 `PATH` 中，可以直接调用子 Agent runner。
 - 私有连接 JSON 中选定云端 runtime 的 `api_key` 已填入非空值。
@@ -306,8 +306,10 @@ source ~/.zshrc
 | Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`local`、`hy` | `<agent-id>_claude [args...]` |
 | Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`local`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business` | `<agent-id>_codex [args...]` |
 | Codex app | 与 Codex CLI 相同 | `<agent-id>_codex_app [workspace]` |
+| Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<agent-id>_agy [args...]` |
 
-CLI 启动命令可传入 `--title`，设置 `ClaudeAgent-DS-Flash`、`CodexAgent-GPT-6-Astra` 这类稳定的 tmux pane title。
+CLI 启动命令可传入 `--title`，设置 `ClaudeAgent-DS-Flash`、`CodexAgent-GPT-6-Astra`、`AgyAgent-Neon` 这类稳定的 tmux pane title。
+Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登录态（如 Google AI Ultra / Pro 订阅），不需要在 `endpoints.json` 填 API key，也不走 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若需发送以 `/` 开头的纯字面正文，可透传 `-- --disable-slash-commands`。
 `hy` 的 Claude 与 Codex 均选择 `hy4`；提供 `hy_codex`、`hy_codex_app` 与 runner 别名 `hunyuan`。Codex 工厂默认直连 `https://tokenhub.tencentmaas.com/v1`，shim 端口 8796。2026-11-05 的一次有界 native workflow 完成实际工具续接和自动安全审核；这仅是运行时集成证据，不保证可用率或模型能力。Hy 使用仓库独立编写的纯文本兼容元数据、`high` effort 和常规 1048576 / 786432 上下文及压缩配置，未实测这些容量。独立 bundled guardian 保留 native 安全元数据，沿用 direct/non-Lite 传输。
 
 下列 Token Plan override 替换完整 URL/model/key 元组，密钥均为占位符。当前测试 key 返回 HTTP 403 / `403001`（套餐禁用或无调用权限），这是账号权限阻塞，不能解释为 Hy 不兼容。仅使用有权限的账号启用。更新两处 endpoint factory 后才能激活 `override.hy.codex`。支持 runtime 改名停用的 helper 会忽略已安装 factory 中不存在的 runtime override；历史 helper 则可能拒绝整个文件。`default` 中未知 runtime 仍会报错。私有配置不得进入 Git。
@@ -343,6 +345,7 @@ business_codex_app /path/to/workspace
 claude-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md
 codex-agent-run --provider gpt-6-astra --cwd /path/to/workspace --prompt-file task.md
 codex-agent-run --provider gpt-6-astra-x --cwd /path/to/workspace --prompt-file task.md
+agy-agent-run --provider neon-x --cwd /path/to/workspace --prompt-file task.md
 ```
 
 runner 可通过 `--prompt`、`--prompt-file`、位置参数或 stdin 接收 prompt，并支持输出文件、临时或持久 session，
@@ -368,12 +371,13 @@ token 不打印，也不写入 prompt。
 
 实际 runtime 退出后，runner stdout 返回一个 schema-v2 JSON 汇总：`final_answer`、诊断、完整日志路径和统计。
 `--output` / `--stderr` 保存原始日志，即使 stdout 返回汇总也保留；未指定时创建私有文件。显式 `-` 目标（`--output` / `--stderr` / Codex `--last-message`）
-需要 `--detail`，汇总模式明确拒绝，不静默替换。Claude 内部用 stream-json。
+需要 `--detail`，汇总模式明确拒绝，不静默替换。Claude 与 Antigravity (`agy`) 内部用 stream-json。
 等待托管进程句柄返回退出码，再使用最终答复和任务产物；没有增加中途指令通道或自动完成通知。
 
 ```bash
 codex-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md
 claude-agent-run --provider ds-flash --cwd /path/to/workspace --prompt-file task.md
+agy-agent-run --provider neon --cwd /path/to/workspace --prompt-file task.md
 # 原始输出和原有重定向行为：
 codex-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md --detail
 ```
@@ -388,8 +392,8 @@ codex-agent-run --provider mimo --cwd /path/to/workspace --prompt-file task.md -
 | --- | --- |
 | `schema_version`, `source`, `runtime`, `provider` | `2`、`subagent_report` 和所选 runtime/provider。 |
 | `runtime_exit_code`, `final_answer` | 实际原生退出码和**完整、不截断**的原生 final，保留 Unicode 与所有空白。 |
-| `session_id`, `terminal` | 原生身份与终态 type/subtype，缺失或冲突时为 null。 |
-| `wall_clock_seconds`, `usage`, `runtime_metrics` | 启动到调用收集器的实测时间、单一终态原始用量和 Claude 时长/费用/modelUsage；缺失为 null/空对象，真实零值保留，不累加流式片段。 |
+| `session_id`, `terminal` | 原生身份与终态 type/subtype/status，缺失或冲突时为 null。 |
+| `wall_clock_seconds`, `usage`, `runtime_metrics` | 启动到调用收集器的实测时间、单一终态原始用量、Claude 时长/费用/modelUsage 及 `agy` 的 `duration_seconds`/`num_turns`；缺失为 null/空对象，真实零值保留，不累加流式片段。 |
 | `logs` | 绝对 `output`、`stderr`、可选 `last_message` 路径；部分文本仍在原始日志中。 |
 | `diagnostics` | 单一 `{message, path, line}` 事实列表。warning 原文带来源保留，不判断措辞、严重性或是否恢复。 |
 | `checks` | `artifacts: [{path, exists, regular_file}]`；未请求 canary 时为 null，否则为 `{proof_observed, proof_matches_expected, read_candidate_observed}`，无可比较证明时匹配为 null。 |
@@ -399,9 +403,9 @@ v1 迁移：移除对 `agent_status`、`validation_status`、`result_status`、`
 检查缺项不再产生拒收退出，也没有替代 wrapper verdict。收集器成功序列化观察结果时退出 0，即使日志缺失/损坏；
 收集器进程退出码不是业务验收。
 
-Codex 最后一条 completed agent message 拥有 final；Claude 仅由唯一根 `result` 字符串提供 final，中间 assistant 或嵌套
+Codex 最后一条 completed agent message 拥有 final；Claude 仅由唯一根 `result` 字符串提供 final；Antigravity (`agy`) 仅由唯一 `result` 事件的 `result.response` 字符串提供 final，中间 assistant、`text_delta` 或嵌套
 result 不回填。缺失、非文本、歧义 final 为 null；实测空字符串保持空字符串。无关损坏帧或原生负面元数据不会抹去
-可归属 final。缺失/冲突身份、终态只产生诊断；统计仅来自无歧义终态。只有显式持久化会话才能 resume，ID 不代表会话已保存。
+可归属 final。缺失/冲突身份、终态只产生诊断；统计仅来自无歧义终态。只有显式持久化会话才能 resume，ID 不代表会话已保存（`agy` CLI 每次新调用默认开启新会话且无 `--no-session-persistence` 选项，`--no-persist` 仅作接口兼容）。
 
 原生 exec 前的参数、输入、路径、依赖或 launcher 错误退出 2，stderr 给出原因及已分配日志路径，不伪造原生 report。
 原生退出后若封装无法运行收集器、序列化或写出主结果，stderr 记录实际交付错误、已知原生退出码与日志路径；
@@ -419,7 +423,7 @@ runner 的 `AGENT_RUN_ERROR_FD` 指向仅报告 exec 前错误的内部 pipe；e
 不证明来源或内容。未声明时不自动从 final 提取路径。成对 `--canary-file` / `--canary-expected` 启动前检查可读非空普通输入
 和有效 token；preflight `--canary` 会设置它们。证明为不缩进、不在代码块内的独立 `CANARY=<token>` 行；
 匹配与候选读取轨迹不证明整项任务正确，诊断消息保留二级 proof 行号。`agent-sandbox` 下仍遵守既有边界。
-`--detail` 可用 text 或 Claude json。参阅[高级调用参考](skills/sub-agents/references/advanced.md)。
+`--detail` 可用 text 或 Claude/`agy` json。`agent-sandbox --deny-list` 仅支持 Codex 与 Claude，不支持 `agy`。参阅[高级调用参考](skills/sub-agents/references/advanced.md)。
 
 ## Codex Agent 配置（xx_codex）
 
@@ -743,7 +747,7 @@ Agent-to-agent chat 使用 `tmux-cli send` + `wait_idle` + `capture`。`tmux-cli
 
 ### Sub Agents
 
-总控需要通过已安装的 runner 启动外部 Claude Code 或 Codex 子进程时，使用 `sub-agents`。该 skill 说明独立 prompt
+总控需要通过已安装的 runner 启动外部 Claude Code、Codex 或 Antigravity (`agy`) 子进程时，使用 `sub-agents`。该 skill 说明独立 prompt
 上下文、显式 workspace、托管并行执行、最终答复收取及可选检查/隔离；具体任务的验证，以及在现有用户/项目授权与指定路由下
 是否继续或重试，均由调用方决定。runner 不自动重试或切换 provider。
 
@@ -764,6 +768,7 @@ Claude Code:
 ```bash
 claude-agent-run --provider <provider> --cwd <absolute-workspace> ...
 codex-agent-run --provider <provider> --cwd <absolute-workspace> ...
+agy-agent-run --provider <provider> --cwd <absolute-workspace> ...
 ```
 
 写入范围不重叠的独立任务可以并发。runner 收集执行证据，总控使用最终答复，按任务要求核对未解决问题和产物。
@@ -823,6 +828,7 @@ scripts/
   agent-tools.zsh
   claude-agent-run
   codex-agent-run
+  agy-agent-run
   compose-codex-app-config.py
   sub-agent-preflight
   sync-codex-providers.py
@@ -855,6 +861,7 @@ scripts/agent-tools.zsh
 scripts/claude-agent-run
 scripts/agent-run-result.py
 scripts/codex-agent-run
+scripts/agy-agent-run
 scripts/compose-codex-app-config.py
 codex-agent/model-providers.toml
 codex-agent/profiles/<agent-id>/config.toml

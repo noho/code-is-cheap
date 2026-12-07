@@ -270,6 +270,65 @@ class Collection:
         elif kind in {"error", "warning"} or (kind == "system" and event.get("subtype") in {"api_retry", "warning"}):
             self.event_diagnostics(event, line)
 
+    def agy(self, event, line):
+        kind = event["event"]
+        self.identity(event, "conversation_id", line)
+        if kind == "init":
+            payload = event.get("init")
+            if payload is not None and not isinstance(payload, dict):
+                self.note("invalid init payload", line, self.args.output)
+            elif isinstance(payload, dict):
+                self.identity(payload, "conversation_id", line)
+        elif kind == "step_update":
+            payload = event.get("step_update")
+            if not isinstance(payload, dict):
+                self.note("invalid step_update payload", line, self.args.output)
+                return
+            self.identity(payload, "conversation_id", line)
+            step_type = payload.get("step_type")
+            state = payload.get("state")
+            step_index = payload.get("step_index")
+            if step_type == "tool":
+                key = step_index if type(step_index) is int else str(line)
+                if state == "ACTIVE":
+                    self.pending[key] = (None, line)
+                elif state == "DONE":
+                    self.pending.pop(key, None)
+                    tool_info = payload.get("tool_info")
+                    if isinstance(tool_info, dict):
+                        self.tool(tool_info.get("parameters", ""), tool_info.get("output", ""))
+                        if tool_info.get("error") is not None:
+                            self.note(
+                                f"native tool error (tool_name={payload.get('tool_name')!r}, step_index={step_index!r})",
+                                line,
+                                self.args.output,
+                            )
+                            self.native_diagnostic(tool_info["error"], line)
+                    elif tool_info is not None:
+                        self.note("invalid tool_info", line, self.args.output)
+                elif isinstance(payload.get("tool_info"), dict) and payload["tool_info"].get("error") is not None:
+                    self.native_diagnostic(payload["tool_info"]["error"], line)
+            if payload.get("error") is not None:
+                self.native_diagnostic(payload["error"], line)
+        elif kind == "result":
+            payload = event.get("result")
+            if not isinstance(payload, dict):
+                self.terminals.append((event, line))
+                self.note("invalid result payload", line, self.args.output)
+                self.set_final(None, line)
+                return
+            self.terminals.append((payload, line))
+            self.identity(payload, "conversation_id", line)
+            self.set_final(payload.get("response"), line)
+            if payload.get("status") != "SUCCESS":
+                self.note(f"native result status={payload.get('status')!r}", line, self.args.output)
+            self.event_diagnostics(payload, line)
+        elif kind in {"error", "warning"}:
+            before = len(self.diagnostics)
+            self.event_diagnostics(event, line)
+            if len(self.diagnostics) == before:
+                self.note(kind + " event has no message", line, self.args.output)
+
     def read_events(self):
         try:
             with open(self.args.output, "rb") as stream:
@@ -279,10 +338,16 @@ class Collection:
                     try:
                         event = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object,
                                            parse_constant=invalid_constant, parse_float=finite_json_float)
-                        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
-                            raise ValueError("expected an event object with type")
-                        validate_event_text(event)
-                        (self.codex if self.args.runtime == "codex" else self.claude)(event, line)
+                        if self.args.runtime == "agy":
+                            if not isinstance(event, dict) or not isinstance(event.get("event"), str):
+                                raise ValueError("expected an event object with event")
+                            validate_event_text(event)
+                            self.agy(event, line)
+                        else:
+                            if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+                                raise ValueError("expected an event object with type")
+                            validate_event_text(event)
+                            (self.codex if self.args.runtime == "codex" else self.claude)(event, line)
                     except (ValueError, UnicodeError, TypeError, AttributeError, RecursionError) as exc:
                         self.note(f"invalid event: {exc}", line, self.args.output)
         except OSError as exc:
@@ -302,7 +367,7 @@ class Collection:
         if len(self.terminals) != 1:
             self.note("missing runtime terminal" if not self.terminals else "multiple runtime terminals",
                       self.terminals[-1][1] if self.terminals else None, a.output)
-            if a.runtime == "claude":
+            if a.runtime in ("claude", "agy"):
                 self.final, self.final_line = None, None
         if self.final_line is None:
             self.note("native final unavailable", path=a.output)
@@ -380,7 +445,12 @@ class Collection:
         terminal, usage, metrics = None, None, {}
         if len(self.terminals) == 1:
             event, _ = self.terminals[0]
-            terminal = event["type"] if a.runtime == "codex" else event.get("subtype")
+            if a.runtime == "codex":
+                terminal = event["type"]
+            elif a.runtime == "agy":
+                terminal = event.get("status")
+            else:
+                terminal = event.get("subtype")
             if not isinstance(terminal, str):
                 terminal = None
                 self.note("native terminal subtype unavailable", self.terminals[0][1], a.output)
@@ -392,6 +462,11 @@ class Collection:
                         metrics[key] = value
                 if isinstance(event.get("modelUsage"), dict):
                     metrics["modelUsage"] = event["modelUsage"]
+            elif a.runtime == "agy":
+                for key in ("duration_seconds", "num_turns"):
+                    value = event.get(key)
+                    if type(value) in (int, float) and value >= 0 and (type(value) is int or math.isfinite(value)):
+                        metrics[key] = value
         return dict(schema_version=2, source="subagent_report", runtime=a.runtime, provider=a.provider,
                     runtime_exit_code=a.exit_code, final_answer=self.final,
                     session_id=session, terminal=terminal,
@@ -421,7 +496,7 @@ def main():
             check.error(str(exc))
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--runtime", required=True, choices=("codex", "claude"))
+    parser.add_argument("--runtime", required=True, choices=("codex", "claude", "agy"))
     parser.add_argument("--provider", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--stderr", required=True)
