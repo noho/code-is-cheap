@@ -32,6 +32,8 @@ existing compatible native direct-session fallback; GPT/business are unchanged.
 | mimo-fast | mimo-v2.6-pro-ultraspeed | mimo-v2.6-pro-ultraspeed | 1048576 / 786432 |
 | mimo-flash | mimo-v2.6-flash | mimo-v2.6-flash | 1048576 / 786432 |
 | qwen | qwen3.8-max | qwen3.8-max | 983616 / 737712 |
+| hy | hy4 (repository-authored) | hy4 | 1048576 / 786432 |
+| minimax | MiniMax-M4 (repository-authored) | MiniMax-M4 | 524288 / 393216 |
 
 GLM Flash is explicitly user-authorized derived metadata: deep-copy official
 `glm-5.3` and change only slug, display_name and description to label the
@@ -39,7 +41,8 @@ derivation. No independently supplied Flash card or Turbo migration is claimed.
 Kimi's card and shim logical slug are `k3`; the endpoint resolver continues to
 own upstream URL, model and key (including its existing factory wire default).
 
-All eight card efforts remain `max`. Official supported-level lists/defaults
+All eight official-snapshot card efforts remain `max`; the repository-authored
+Hy and MiniMax cards also select `max`. Official supported-level lists/defaults
 are preserved. MiMo's snapshot omits max and the user reports official max
 confirmation; Qwen's snapshot advertises low/medium/xhigh and omits max.
 The generator emits informational notes for these discrepancies. Synthetic
@@ -68,3 +71,22 @@ with only the established direct/non-Lite transport adaptation; all security,
 instruction and tool metadata is retained. Official hashes, mappings and assembly
 checks remain unchanged. See `docs/work-units/hy4-codex-token-plan/investigation.md`
 for direct runtime and Token Plan account-permission evidence.
+
+## Repository-authored MiniMax runtime compatibility
+
+MiniMax is separate from the five official snapshots above and has no tracked
+source file or file hash. `minimax_session_entry()` in
+`patch-codex-model-catalog.py` constructs the session entry field by field from
+MiniMax official documentation; no file hash is claimed and no model donor is
+used. It selects `MiniMax-M4`, max effort, direct non-Lite tools, text and image
+input, parallel tool calls, freeform apply-patch and the `shell_command` shell.
+Reasoning levels are low/medium/high/xhigh/max with max as the default; no
+`none` level is emitted because M4 always reasons and the vendor rejects that
+level. Reasoning summaries are advertised. Context 524288 follows the
+vendor-recommended 512K daily window (the model supports up to 1M); compact
+393216 is the same 75% ratio used by the other managed cloud cards. The bundled
+guardian keeps native security metadata with the established direct/non-Lite
+transport adaptation. The endpoint resolver owns upstream URL, model and key.
+Config `https://api.minimax.cn/v1` (Codex) and
+`https://api.minimax.cn/anthropic` (Claude) come from the same official
+documentation.

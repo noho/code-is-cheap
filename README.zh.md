@@ -142,13 +142,13 @@ bash install-code-is-cheap.sh
 
 `~/.config/agent-tools/endpoints.json` 统一保存每个 provider/runtime 的上游 URL、模型 ID 和 API key，权限必须为 `600`。安装器仅在文件不存在时创建；sync 不创建或修改用户文件。`config/endpoints.example.json` 是单独部署的程序默认资源，不含云端凭据。初始 URL 和模型选择保持当前值；以下示例不会自动选择新云商。
 
-- `default`：你的基线连接，已有文件必须包含此对象。provider/runtime 名称必须受支持，每个 runtime 必须恰好包含 `base_url`、`upstream_model`、`api_key`。
+- `default`：你的基线连接，已有文件必须包含此对象。与 `override` 一致，未识别的 provider/runtime 名称会被忽略（跳过）；每个被识别的 runtime 必须恰好包含 `base_url`、`upstream_model`、`api_key`，并严格校验。
 - `override`：可选的覆盖连接，沿用 provider/runtime 层级。覆盖必须**同时填写这三个字段**，避免新云商沿用旧云商的 key。其他 runtime/provider 保持默认连接；删除该 runtime 的 override 即可恢复。
 - 缺少文件或某个 runtime 连接时使用程序默认资源。云端启动仍需要有效连接中的非空 key，不能从备份节点或继承的环境变量补充。空字符串不表示继承。
 
 临时停用单个 runtime 的覆盖时，可将 `override.ds-flash.codex` 改名为 `override.ds-flash.codex-bak` 或任意其他未识别的 runtime 名称，例如 `override.ds-flash.saved`。同级 `claude` 和其他 provider 的覆盖保持激活。停用某个 provider 的覆盖时，可将 `override.ds-flash` 改名为未识别的名称，例如 `override.ds-flash-bak` 或 `override.overrideds-flash-bak`。停用全部覆盖时，将根节点 `override` 改名为 `overridexxx`，保留 `default`。空的 override-provider 对象（`"ds-flash": {}`）或所有 runtime 名称均未识别的对象都不提供任何覆盖。受影响的连接回退到你完整的 default 连接三元组，缺少的连接再使用程序默认资源。恢复精确的受识别名称后，会重新校验并启用保存的覆盖；helper 不修改私有文件。
 
-只有精确命名的根节点 `override` 及其下被已安装 factory 识别的精确 provider/runtime 名称会激活，不使用特殊备份后缀或名称归一化。未知私有根字段、override-provider 和 override-runtime 名称会在检查其值之前被忽略，但整个文件仍须是有效 JSON，包括备份内部在内的重复字段也会被拒绝。受识别的 override provider 必须是对象，不能是 null、标量或列表。`default` 仍严格校验：未知 provider/runtime 和空 provider 对象均会报错。所有激活的 override 仍严格校验连接字段：字段缺失或多余、无效 URL/模型/key、空白云端 override key，即使查询无关连接也会报错。修改激活连接三元组内的字段名称仍会校验失败。文件必须是当前用户拥有、权限为 `600` 的普通文件，不能是符号链接。程序默认资源仍严格校验结构，且不得包含云端凭据。
+只有精确命名的根节点 `override` 及其下被已安装 factory 识别的精确 provider/runtime 名称会激活，不使用特殊备份后缀或名称归一化。未知私有根字段，以及 `default`、`override` 两段中未识别的 provider/runtime 名称，都会在检查其值之前被忽略（跳过）；受识别 provider 下没有受识别 runtime（包括空 provider 对象）时不提供任何连接，但整个文件仍须是有效 JSON，包括备份内部在内的重复字段也会被拒绝。两段中受识别的 provider 都必须是对象，不能是 null、标量或列表。所有被识别的连接仍严格校验连接字段：字段缺失或多余、无效 URL/模型/key、空白云端 override key，即使查询无关连接也会报错。修改激活连接三元组内的字段名称仍会校验失败。文件必须是当前用户拥有、权限为 `600` 的普通文件，不能是符号链接。程序默认资源仍严格校验结构，且不得包含云端凭据。
 
 例如在 `override` 中添加以下连接，仅切换 `ds-flash_codex`（填入网关实际 URL/模型/key）：
 
@@ -303,8 +303,8 @@ source ~/.zshrc
 
 | Runtime | Agent IDs | 命令 |
 | --- | --- | --- |
-| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`local`、`hy` | `<agent-id>_claude [args...]` |
-| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`local`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business` | `<agent-id>_codex [args...]` |
+| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`local`、`hy`、`minimax` | `<agent-id>_claude [args...]` |
+| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`minimax`、`local`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business` | `<agent-id>_codex [args...]` |
 | Codex app | 与 Codex CLI 相同 | `<agent-id>_codex_app [workspace]` |
 | Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<agent-id>_agy [args...]` |
 
@@ -312,7 +312,9 @@ CLI 启动命令可传入 `--title`，设置 `ClaudeAgent-DS-Flash`、`CodexAgen
 Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登录态（如 Google AI Ultra / Pro 订阅），不需要在 `endpoints.json` 填 API key，也不走 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若需发送以 `/` 开头的纯字面正文，可透传 `-- --disable-slash-commands`。
 `hy` 的 Claude 与 Codex 均选择 `hy4`；提供 `hy_codex`、`hy_codex_app` 与 runner 别名 `hunyuan`。Codex 工厂默认直连 `https://tokenhub.tencentmaas.com/v1`，shim 端口 8796。2026-11-05 的一次有界 native workflow 完成实际工具续接和自动安全审核；这仅是运行时集成证据，不保证可用率或模型能力。Hy 使用仓库独立编写的纯文本兼容元数据、`high` effort 和常规 1048576 / 786432 上下文及压缩配置，未实测这些容量。独立 bundled guardian 保留 native 安全元数据，沿用 direct/non-Lite 传输。
 
-下列 Token Plan override 替换完整 URL/model/key 元组，密钥均为占位符。当前测试 key 返回 HTTP 403 / `403001`（套餐禁用或无调用权限），这是账号权限阻塞，不能解释为 Hy 不兼容。仅使用有权限的账号启用。更新两处 endpoint factory 后才能激活 `override.hy.codex`。支持 runtime 改名停用的 helper 会忽略已安装 factory 中不存在的 runtime override；历史 helper 则可能拒绝整个文件。`default` 中未知 runtime 仍会报错。私有配置不得进入 Git。
+`minimax` 的两个 runtime 均使用 MiniMax-M4，订阅 key 由 `endpoints.json` 中的私有 `minimax` 连接提供；工厂默认地址为 `https://api.minimax.cn/v1`（Codex，shim 端口 8797）和 `https://api.minimax.cn/anthropic`（Claude），Claude 上游模型为 `MiniMax-M4[1m]`。目录依据 MiniMax 官方文档由仓库独立编写，不是受跟踪的官方快照。它声明 low/medium/high/xhigh/max 推理档位、默认 `max`，并有意省略 `none` 档位（M4 始终推理）；同时声明 reasoning summaries、图片输入、并行工具调用、freeform apply-patch 和 `shell_command`。上下文/压缩为 524288 / 393216：官方日常推荐的 512K 窗口，并沿用其他云 profile 的 75% 压缩比例。
+
+下列 Token Plan override 替换完整 URL/model/key 元组，密钥均为占位符。当前测试 key 返回 HTTP 403 / `403001`（套餐禁用或无调用权限），这是账号权限阻塞，不能解释为 Hy 不兼容。仅使用有权限的账号启用。更新两处 endpoint factory 后才能激活 `override.hy.codex`。支持 runtime 改名停用的 helper 在 `default` 和 `override` 两段都会忽略已安装 factory 中不存在的 provider 或 runtime 条目；历史 helper 则可能拒绝整个文件。被忽略的条目保持惰性，不影响其他连接；已知 provider/runtime 的非法值仍会报错。私有配置不得进入 Git。
 
 ```json
 {"override":{"hy":{
@@ -432,8 +434,8 @@ runner 的 `AGENT_RUN_ERROR_FD` 指向仅报告 exec 前错误的内部 pipe；e
 `codex -p <agent-id>` 叠加加载——启动选卡即选择模型，会话池共享。通过目标模型请求 Codex 恢复会话时，用对应的
 launcher（如 `gpt-6-sol_codex resume <session-id>`），或显式传入 profile（如
 `codex resume -p gpt-6-sol <session-id>`）。单独执行 `codex resume <session-id>` 可能恢复会话上次选中的模型，
-不能保证使用 base config 的默认模型。十个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、
-`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`hy`、`local`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
+不能保证使用 base config 的默认模型。十一个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、
+`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`、`local`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
 `codex-agent/profiles/` 下维护；`business` 保留独立的 CODEX_HOME（`~/.codex-agent/business`，另一账号）。
 共享 base 配置仍归本机管理，只有带标记的 provider 注册块由本仓库管理。
 
@@ -474,6 +476,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + 目录补丁 + `json_object` 降级 |
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + 目录补丁 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
+| `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | 仓库编写的兼容目录 |
 | `local` | `qwen3.8-27b-local` | 用户可配置（默认 127.0.0.1:8080） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
@@ -483,7 +486,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
 | `gpt-6-luna` | `gpt-6-luna` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
 
-九条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`hy`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`local` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
+十条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`local` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
 
 兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 同时启用两者，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。Kimi 请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
 
@@ -506,7 +509,7 @@ launchd plist，并重新加载已有服务。`restart` 只重启现有 plist，
 仓库模板中的本机路径写作 `@HOME@`，由同步脚本在安装时替换为实际 home（Codex 只接受绝对路径）。
 
 模型卡只承载模型差量（model、`model_provider`、reasoning effort、上下文/compact 窗口、`web_search`、
-`model_catalog_json`）。十个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
+`model_catalog_json`）。十一个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
 写入共享 base，使恢复会话时可以解析历史 provider。`glm-flash`、`mimo-fast`、`mimo-flash` 因网关端口不同，
 现在各有独立 provider ID。旧会话使用的共用 `glm` 或 `mimo` ID 无法识别其创建时的具体变体；
 这两个旧 ID 保留普通 `glm` 和 `mimo` 路由。退役的 provider ID 也要在注册表中保留最后可用的路由；
@@ -524,7 +527,7 @@ native guardian，云端会话不再使用 GPT donor。`glm-flash` 是用户明�
 `k3`，endpoint 管理的 URL/key/上游模型仍独立。Qwen 上下文 **983616**、压缩阈值 **737712**，
 保留源里缺失的最大窗口；其它云端卡仍为 1048576/786432。这八个默认 effort 都是 **max**，官方支持
 列表和默认等级完整保留。MiMo 快照未列 max（用户报告官方确认支持），Qwen 仅列 low/medium/xhigh；
-生成器给出信息提示。模拟请求转发不证明厂商接受。Hy 独立使用上文的仓库兼容条目和 high effort，不改变这些官方来源。
+生成器给出信息提示。模拟请求转发不证明厂商接受。Hy 与 MiniMax 独立使用上文的仓库自编兼容条目，不改变这些官方来源；其中 MiniMax 没有随仓库跟踪的官方来源文件或 hash，其条目依据 MiniMax 官方文档逐字段手工整理。
 
 DS/GLM/Kimi/Qwen guardian 使用 direct 且关闭 Lite；MiMo 保留 native Code Mode/Responses Lite 和
 `additional_tools`。Native 0.162.1 的 `code_mode_host` 为 stable、默认 true，保持不显式设置，
@@ -806,6 +809,7 @@ codex-agent/
     mimo/config.toml
     mimo-fast/config.toml
     mimo-flash/config.toml
+    minimax/config.toml
     qwen/config.toml
     local/config.toml
     gpt-6-astra/config.toml

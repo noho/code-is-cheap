@@ -48,7 +48,7 @@ def validate_url(url):
 
 
 def validate_document(doc, known=None):
-    """Return active sections, selecting private overrides by exact schema names."""
+    """Return active sections, selecting private entries by exact schema names."""
     if (
         not isinstance(doc, dict)
         or "default" not in doc
@@ -60,16 +60,17 @@ def validate_document(doc, known=None):
         providers = doc.get(section, {})
         if not isinstance(providers, dict):
             raise ValueError("invalid configuration section")
-        private_override = section == "override" and known is not None
-        if private_override:
+        if known is not None:
             # Select by exact factory provider name before inspecting contents.
+            # A provider this helper does not know stays inert in either section.
             providers = {p: r for p, r in providers.items() if p in known}
         active[section] = {}
         for provider, runtimes in providers.items():
             if not isinstance(runtimes, dict):
                 raise ValueError("invalid provider settings")
-            if private_override:
-                # Ignore unknown runtime values before validating their shape.
+            if known is not None:
+                # Ignore unknown runtime names before validating their shape.
+                # A known provider may therefore contribute an empty map.
                 runtimes = {r: v for r, v in runtimes.items() if r in known[provider]}
             elif not runtimes:
                 raise ValueError("invalid provider settings")
@@ -142,6 +143,10 @@ def load_endpoints():
         result = copy.deepcopy(factory["default"])
         for section in ["default", "override"]:
             for provider, runtimes in local.get(section, {}).items():
+                if provider not in result:
+                    # Validation drops factory-unknown providers; never widen
+                    # the active snapshot if that invariant ever regresses.
+                    continue
                 result[provider].update(copy.deepcopy(runtimes))
         return result
     except (OSError, ValueError, TypeError):
