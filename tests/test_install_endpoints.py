@@ -103,8 +103,11 @@ class EndpointTests(unittest.TestCase):
         doc = {'default':{}, 'override':{'hy':{'codex':plan}}}
         self.assertEqual(module.validate_document(doc, old)['override'], {'hy': {}})
         self.assertEqual(module.validate_document(doc, FACTORY['default'])['override'], doc['override'])
-        with self.assertRaises(ValueError):
-            module.validate_document({'default': {'hy': {'codex': plan}}}, old)
+        # A private default entry for a runtime this helper predates is inert.
+        self.assertEqual(
+            module.validate_document({'default': {'hy': {'codex': plan}}}, old),
+            {'default': {'hy': {}}, 'override': {}},
+        )
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'HOME':temp}):
             direct = FACTORY['default']['hy']['codex'] | {'api_key':'fake-direct-key'}
             path = private_doc(temp, {'default':{'hy':{'codex':direct}}, 'override':{}})
@@ -120,6 +123,20 @@ class EndpointTests(unittest.TestCase):
                 done = subprocess.run([sys.executable,str(bins/'agent-endpoint.py'),'--check'],env=fixture_env(HOME=temp),capture_output=True,text=True)
                 self.assertEqual(done.returncode,0,done.stderr)
                 self.assertEqual((bins/'agent-endpoints.defaults.json').read_bytes(),(ROOT/'config/endpoints.example.json').read_bytes())
+
+    def test_minimax_factory_connections_are_installed_without_keys(self):
+        module = shim.endpoint_module()
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"HOME": temp}):
+            self.assertEqual(module.endpoint("minimax", "codex"), "https://api.minimax.cn/v1")
+            self.assertEqual(module.endpoint("minimax", "claude"), "https://api.minimax.cn/anthropic")
+            self.assertEqual(
+                module.connection("minimax", "codex")["upstream_model"], "MiniMax-M4"
+            )
+            self.assertEqual(
+                module.connection("minimax", "claude")["upstream_model"], "MiniMax-M4[1m]"
+            )
+            with self.assertRaises(ValueError):
+                module.connection("minimax", "codex", require_key=True)
 
     def test_whole_runtime_override_revert_and_single_snapshot(self):
         with (
@@ -389,9 +406,18 @@ class EndpointTests(unittest.TestCase):
                 module.validate_document(doc, FACTORY["default"])
                 with self.assertRaises(ValueError):
                     module.validate_document(doc)  # Factory roots stay strict.
-        for default in (None, {"ds-flash": {}}, {"unknown": {"codex": conn()}},
-                        {"ds-flash": {"codex-bak": conn()}},
-                        {"ds-flash": {"codex": {"api_key": "fake-partial"}}}):
+        for default in ({"ds-flash": {}}, {"unknown": {"codex": conn()}},
+                        {"ds-flash": {"codex-bak": conn()}}):
+            with self.subTest(default=default):
+                expected = {} if set(default) == {"unknown"} else {"ds-flash": {}}
+                self.assertEqual(
+                    module.validate_document(
+                        {"default": default, "override": {"ds-flash": {"codex": conn()}}},
+                        FACTORY["default"],
+                    ),
+                    {"default": expected, "override": {"ds-flash": {"codex": conn()}}},
+                )
+        for default in (None, {"ds-flash": {"codex": {"api_key": "fake-partial"}}}):
             with self.subTest(default=default), self.assertRaises(ValueError):
                 module.validate_document(
                     {"default": default, "override": {"ds-flash": {"codex": conn()}}},
@@ -426,6 +452,32 @@ class EndpointTests(unittest.TestCase):
                 path.write_text(content)
                 self.assertNotEqual(self.run_helper(temp, "--check").returncode, 0)
                 self.assertEqual(path.read_text(), content)
+
+    def test_private_unknown_entries_are_inert_and_known_entries_still_apply(self):
+        module = shim.endpoint_module()
+        direct = FACTORY["default"]["ds-flash"]["codex"] | {"api_key": "fake-known-key"}
+        unknown = conn("https://unknown.example/v1", "unknown/model", "fake-unknown-key")
+        doc = {
+            "default": {
+                "future-provider": {"codex": unknown},
+                "future-malformed": None,
+                "ds-flash": {"codex": direct, "future-runtime": conn()},
+            },
+            "override": {"future-provider": {"claude": unknown}, "future-malformed": 17},
+        }
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"HOME": temp}):
+            path = private_doc(temp, doc)
+            before = path.read_bytes(), path.stat().st_mode
+            active = module.validate_document(doc, FACTORY["default"])
+            self.assertEqual(active["default"], {"ds-flash": {"codex": direct}})
+            self.assertEqual(active["override"], {})
+            effective = module.load_endpoints()
+            self.assertNotIn("future-provider", effective)
+            self.assertEqual(effective["ds-flash"]["codex"], direct)
+            self.assertEqual(effective["mimo"], FACTORY["default"]["mimo"])
+            done = self.run_helper(temp, "--check")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual((path.read_bytes(), path.stat().st_mode), before)
 
     def test_mimo_native_launch_with_disabled_overrides_and_no_backup_key_fallback(self):
         for backup in ("overrideds-flash-bak", "overridexxx", "runtime names"):
@@ -498,7 +550,6 @@ class EndpointTests(unittest.TestCase):
                 },
             },
             {"default": {}, "override": {"ds-flash": {"codex": conn(key="")}}},
-            {"default": {"unknown": {"codex": conn()}}},
             {"default": {}, "override": None},
         ]
         for doc in invalid:

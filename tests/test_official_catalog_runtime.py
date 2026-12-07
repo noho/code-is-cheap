@@ -33,7 +33,8 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_IDS = {'ds-flash':'deepseek', 'glm':'glm', 'glm-flash':'glm_flash', 'kimi':'kimi',
-               'mimo':'mimo', 'mimo-fast':'mimo_fast', 'mimo-flash':'mimo_flash', 'qwen':'qwen', 'hy':'hy'}
+               'mimo':'mimo', 'mimo-fast':'mimo_fast', 'mimo-flash':'mimo_flash', 'minimax':'minimax',
+               'qwen':'qwen', 'hy':'hy'}
 
 
 def decoded(raw, headers):

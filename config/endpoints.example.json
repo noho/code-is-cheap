@@ -119,6 +119,18 @@
         "upstream_model": "hy4",
         "api_key": ""
       }
+    },
+    "minimax": {
+      "codex": {
+        "base_url": "https://api.minimax.cn/v1",
+        "upstream_model": "MiniMax-M4",
+        "api_key": ""
+      },
+      "claude": {
+        "base_url": "https://api.minimax.cn/anthropic",
+        "upstream_model": "MiniMax-M4[1m]",
+        "api_key": ""
+      }
     }
   },
   "override": {}

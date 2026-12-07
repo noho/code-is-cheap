@@ -44,6 +44,40 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertNotEqual(providers["mimo"]["base_url"], providers["mimo_flash"]["base_url"])
         self.assertNotEqual(providers["glm"]["base_url"], providers["glm_flash"]["base_url"])
 
+    def test_minimax_profile_registry_route_and_compact_contract(self) -> None:
+        card = tomllib.loads((ROOT / "codex-agent/profiles/minimax/config.toml").read_text())
+        providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
+        self.assertEqual(card["model"], "MiniMax-M4")
+        self.assertEqual(card["model_provider"], "minimax")
+        self.assertEqual(card["model_reasoning_effort"], "max")
+        self.assertEqual(card["model_context_window"], 524288)
+        self.assertEqual(card["model_auto_compact_token_limit"], 393216)
+        self.assertEqual(card["model_catalog_json"], "@HOME@/.codex/model-catalogs/minimax.json")
+        self.assertEqual(providers["minimax"]["base_url"], "http://127.0.0.1:8797/v1")
+        route = next(
+            route for route in json.loads((ROOT / "codex-agent/shim-routes.json").read_text())["routes"]
+            if route["endpoint_id"] == "minimax"
+        )
+        self.assertEqual((route["port"], route["to"], route["request_prefix"]), (8797, "MiniMax-M4", "/v1"))
+        self.assertEqual(
+            {key: route[key] for key in (
+                "agent_message_fix", "id_fix", "json_fmt_fix", "drop_tools_item",
+                "native_agent_request_flatten", "native_agent_response_restore",
+            )},
+            {
+                "agent_message_fix": True, "id_fix": False, "json_fmt_fix": False,
+                "drop_tools_item": False, "native_agent_request_flatten": False,
+                "native_agent_response_restore": False,
+            },
+        )
+        if shutil.which("zsh"):
+            done = subprocess.run(
+                ["zsh", "-c", 'source "$1"; _claude_agent_compact_window "$2"', "_",
+                 str(ROOT / "scripts/agent-tools.zsh"), "minimax"],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertEqual(done.stdout.strip(), "524288")
+
     def test_registry_matches_shim_routes_without_client_credentials(self) -> None:
         providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
         routes = {route["port"]: route for route in json.loads((ROOT / "codex-agent/shim-routes.json").read_text())["routes"]}

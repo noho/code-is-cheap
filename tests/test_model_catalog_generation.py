@@ -119,6 +119,36 @@ class OfficialAssemblyTests(unittest.TestCase):
                 module.assemble(NATIVE,'hy',self.home)
         card.write_text(original)
 
+    def test_minimax_authored_contract_and_guardian_independence(self):
+        with patch.object(module, 'official_source', side_effect=AssertionError('official borrowing forbidden')), \
+             patch.object(module, 'session_entry', side_effect=AssertionError('native donor forbidden')):
+            output = module.assemble(NATIVE, 'minimax', self.home)
+        session, guardian = output['models']
+        self.assertEqual(session['slug'], 'MiniMax-M4')
+        self.assertEqual(session['default_reasoning_level'], 'max')
+        self.assertEqual([x['effort'] for x in session['supported_reasoning_levels']],
+                         ['low', 'medium', 'high', 'xhigh', 'max'])
+        self.assertNotIn('none', [x['effort'] for x in session['supported_reasoning_levels']])
+        self.assertTrue(session['supports_reasoning_summaries'])
+        self.assertTrue(session['supports_parallel_tool_calls'])
+        self.assertEqual(session['apply_patch_tool_type'], 'freeform')
+        self.assertEqual(session['shell_type'], 'shell_command')
+        self.assertEqual(session['input_modalities'], ['text', 'image'])
+        self.assertEqual(session['context_window'], 524288)
+        self.assertEqual(session['max_context_window'], 524288)
+        self.assertEqual(session['effective_context_window_percent'], 95)
+        self.assertFalse(session['use_responses_lite'])
+        self.assertIn('Repository-authored', session['description'])
+        self.assertNotEqual(session['base_instructions'], NATIVE['models'][1]['base_instructions'])
+        self.assertEqual(guardian, NATIVE['models'][0] | {'tool_mode':'direct','use_responses_lite':False})
+        card = self.home / 'minimax.config.toml'
+        original = card.read_text()
+        for old, new in [('"max"','"high"'), ('524288','64000'), ('393216','48000'), ('MiniMax-M4','wrong')]:
+            card.write_text(original.replace(old,new))
+            with self.assertRaisesRegex(ValueError, 'MiniMax runtime contract'):
+                module.assemble(NATIVE,'minimax',self.home)
+        card.write_text(original)
+
     def test_tracked_snapshots_and_all_eight_complete_mappings(self):
         self.assertEqual(module.SOURCE_HASHES, HASHES)
         with patch.object(module, 'session_entry', side_effect=AssertionError('cloud donor forbidden')):
@@ -392,13 +422,13 @@ sys.exit(r.returncode)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertFalse((self.home / f'model-catalogs/{profile}.json').exists())
         self.assertEqual({p.stem for p in (self.home/'model-catalogs').glob('*.json')}, set(module.DEFAULT_PROFILES))
-        self.assertEqual(len(module.DEFAULT_PROFILES), 10)
+        self.assertEqual(len(module.DEFAULT_PROFILES), 11)
         all_files={p:p.read_bytes() for p in self.home.rglob('*') if p.is_file()}
         second=self.run_sync(); self.assertEqual(second.returncode,0,second.stderr)
         self.assertEqual(business_config.read_bytes(), business_bytes)
         self.assertEqual(auth.read_text(), 'synthetic account')
         self.assertEqual(all_files,{p:p.read_bytes() for p in self.home.rglob('*') if p.is_file()})
-        self.assertEqual(len((self.root/'parses').read_text().splitlines()),20)
+        self.assertEqual(len((self.root/'parses').read_text().splitlines()),2*len(module.DEFAULT_PROFILES))
         self.assertTrue(all(p.stat().st_mode & 0o777==0o600 for p in self.home.glob('*.config.toml')))
         self.assertTrue(all(line.startswith('print ') for line in (self.root/'launchctl').read_text().splitlines()))
         for profile in module.OFFICIAL:

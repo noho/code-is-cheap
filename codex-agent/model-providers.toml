@@ -63,3 +63,9 @@ name = "Hy"
 base_url = "http://127.0.0.1:8796/v1"
 wire_api = "responses"
 requires_openai_auth = false
+
+[model_providers.minimax]
+name = "MiniMax"
+base_url = "http://127.0.0.1:8797/v1"
+wire_api = "responses"
+requires_openai_auth = false

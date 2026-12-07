@@ -151,13 +151,13 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 
 `~/.config/agent-tools/endpoints.json` now owns the upstream URL, model ID and API key for each provider/runtime. Keep it private with mode `600`. The installer creates it only when absent; sync never creates or changes it. Project defaults in `config/endpoints.example.json` contain no cloud credentials and are deployed separately. Existing default URLs and model choices remain the initial values; the examples below do not select a new gateway automatically.
 
-- `default`: your baseline connections, in a required object for existing files. Provider/runtime names must be recognized, and each runtime contains exactly `base_url`, `upstream_model` and `api_key`.
+- `default`: your baseline connections, in a required object for existing files. As in `override`, unrecognized provider/runtime names are ignored (skipped); each recognized runtime must contain exactly `base_url`, `upstream_model` and `api_key`, and is validated strictly.
 - `override`: optional connections with the same provider/runtime nesting. An override replaces **all three fields together**, so a new gateway cannot inherit an old gateway's key. Other runtimes/providers keep their defaults. Delete that runtime's override to revert.
 - Missing files or omitted runtime connections use program defaults. A cloud launch still requires a nonempty key in the effective connection; backup data and inherited environment keys cannot supply it. Empty strings do not mean inheritance.
 
 To temporarily disable one runtime's override, rename `override.ds-flash.codex` to `override.ds-flash.codex-bak` or any other unrecognized runtime name, such as `override.ds-flash.saved`. The `claude` sibling and other providers' overrides remain active. To disable a provider's overrides, rename `override.ds-flash` to an unrecognized name such as `override.ds-flash-bak` or `override.overrideds-flash-bak`. To disable all overrides, rename root `override` to `overridexxx`, retaining `default`. An empty override-provider object (`"ds-flash": {}`), or one with all runtime names unrecognized, contributes no overrides. The affected connections fall back to your complete default tuples, then program defaults for omitted connections. Restore the exact recognized name to revalidate and reactivate the saved overrides; the helper preserves the private file unchanged.
 
-Only exact root `override` and exact provider/runtime names recognized by the installed factory are active. There are no special backup suffixes or name normalization. Unknown private root fields, override-provider names and override-runtime names are ignored before inspecting their values, but the whole file must still be valid JSON with no duplicate fields, including inside backups. A recognized override provider must contain an object; null, scalar and list containers fail. `default` remains strict: unknown provider/runtime names and empty provider objects fail. Every active override retains strict tuple validation: incomplete or extra fields, invalid URLs/models/keys and blank cloud override keys fail even for an unrelated connection query. Renaming a field inside an active connection tuple still fails validation. The file must be an owned regular file with mode `600`, not a symlink. Project defaults retain their strict schema and cannot contain cloud credentials.
+Only exact root `override` and exact provider/runtime names recognized by the installed factory are active. There are no special backup suffixes or name normalization. Unknown private root fields, and unrecognized provider/runtime names in either `default` or `override`, are ignored before inspecting their values; a recognized provider with no recognized runtimes (including an empty provider object) contributes nothing. The whole file must still be valid JSON with no duplicate fields, including inside backups. A recognized provider in either section must contain an object; null, scalar and list containers fail. Every recognized connection retains strict tuple validation: incomplete or extra fields, invalid URLs/models/keys and blank cloud override keys fail even for an unrelated connection query. Renaming a field inside an active connection tuple still fails validation. The file must be an owned regular file with mode `600`, not a symlink. Project defaults retain their strict schema and cannot contain cloud credentials.
 
 For example, add this connection under `override` to change only `ds-flash_codex` (use the gateway's actual URL/model/key):
 
@@ -327,8 +327,8 @@ Available launchers:
 
 | Runtime | Agent IDs | Commands |
 | --- | --- | --- |
-| Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `local`, `hy` | `<agent-id>_claude [args...]` |
-| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `local`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business` | `<agent-id>_codex [args...]` |
+| Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `local`, `hy`, `minimax` | `<agent-id>_claude [args...]` |
+| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `minimax`, `local`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business` | `<agent-id>_codex [args...]` |
 | Codex app | Same as Codex CLI | `<agent-id>_codex_app [workspace]` |
 | Antigravity (`agy`) | `neon`, `neon-x`, `carbon`, `hydrogen`, `hydrogen-x` | `<agent-id>_agy [args...]` |
 
@@ -336,7 +336,9 @@ Pass `--title` to a CLI launcher to set a stable tmux pane title such as `Claude
 Antigravity (`agy`) launchers and `agy-agent-run` use your local `agy` CLI account login (such as Google AI Ultra / Pro), requiring no API key in `endpoints.json` and no shim: `neon` / `neon-x` select `gemini-4-neon-high` / `gemini-4-neon-xhigh`, `carbon` selects `gemini-4-carbon-high`, and `hydrogen` / `hydrogen-x` select `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`. Slash commands and skills stay enabled by default in `agy-agent-run`; pass `-- --disable-slash-commands` when sending literal prompts that start with `/`.
 `hy` uses `hy4` for Claude and Codex; `hy_codex`, `hy_codex_app` and runner alias `hunyuan` select the Hy card. The direct factory Codex base is `https://tokenhub.tencentmaas.com/v1` (shim port 8796). A bounded native workflow on 2026-11-05 completed real tool continuation and automatic review; this is runtime integration evidence, not an availability or capability guarantee. Hy uses repository-authored text-only compatibility metadata, `high` effort and the ordinary 1048576 / 786432 context/compact configuration; those limits were not measured. Its independently bundled guardian preserves native security metadata with existing direct/non-Lite transport.
 
-Token Plan override examples below replace the complete URL/model/key tuple; keys are placeholders. Current tested Plan credentials return HTTP 403 / `403001` (package disabled or invocation permission missing), which is an account permission blocker, not demonstrated Hy incompatibility. Enable only with a permitted account. Install both updated endpoint factories to activate `override.hy.codex`. Helpers with runtime rename support ignore overrides for runtimes absent from their installed factory; historical helpers may reject the whole document instead. Unknown runtimes in `default` still fail. Keep private endpoints outside Git.
+`minimax` uses MiniMax-M4 for both runtimes with a subscription key supplied through the private `minimax` connection in `endpoints.json`; the factory bases are `https://api.minimax.cn/v1` (Codex, shim port 8797) and `https://api.minimax.cn/anthropic` (Claude), and the Claude upstream model is `MiniMax-M4[1m]`. The catalog is repository-authored from MiniMax documentation rather than a tracked official snapshot. It advertises low/medium/high/xhigh/max reasoning with `max` as the default and deliberately omits the `none` level because M4 always reasons; reasoning summaries, image input, parallel tool calls, freeform apply-patch and `shell_command` are advertised. Context/compact is 524288 / 393216: the vendor-recommended 512K daily window and the same 75% compact ratio as the other cloud cards.
+
+Token Plan override examples below replace the complete URL/model/key tuple; keys are placeholders. Current tested Plan credentials return HTTP 403 / `403001` (package disabled or invocation permission missing), which is an account permission blocker, not demonstrated Hy incompatibility. Enable only with a permitted account. Install both updated endpoint factories to activate `override.hy.codex`. Helpers with runtime rename support ignore entries for providers or runtimes absent from their installed factory, in both `default` and `override`; historical helpers may reject the whole document instead. Skipped entries are inert and do not affect other connections, while malformed values for known providers or runtimes still fail. Keep private endpoints outside Git.
 
 ```json
 {"override":{"hy":{
@@ -469,8 +471,8 @@ All managed profiles share one Codex home (`~/.codex`, Codex's default home — 
 selects the model, and the session pool is shared. Ask Codex to resume through the target model's launcher
 (`gpt-6-sol_codex resume <session-id>`) or pass `-p` explicitly
 (`codex resume -p gpt-6-sol <session-id>`). Plain `codex resume <session-id>` can restore the
-session's last selected model instead of the base config's default. The ten
-third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `hy`, `local`) and the seven subscription-backed OpenAI
+session's last selected model instead of the base config's default. The eleven
+third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`, `local`) and the seven subscription-backed OpenAI
 profiles (`gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`) are versioned in this repository under `codex-agent/profiles/`;
 `business` keeps its own CODEX_HOME (`~/.codex-agent/business`, a separate account). The shared base config remains
 machine-owned except for the marked provider registry managed by this repository.
@@ -516,6 +518,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + patched catalog + `json_object` downgrade |
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + patched catalog + message-id prefix fix |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |
+| `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | authored compatibility catalog |
 | `local` | `qwen3.8-27b-local` | user-configurable (default 127.0.0.1:8080) | none | patched catalog, runs unsandboxed, no shim |
 | `gpt-6-astra` | `gpt-6-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-astra-x` | `gpt-6-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
@@ -525,7 +528,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
 | `gpt-6-luna` | `gpt-6-luna` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
 
-All nine managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `hy`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `local` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
+All ten managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `local` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
 
 The compatibility flags `agent_message_fix`, `native_agent_request_flatten`, and `native_agent_response_restore` are route-level only and default to off: enable them explicitly in each route; file-level defaults do not apply. Existing legacy flags retain their historical inheritance. Kimi enables both for its advertised `multi_agent_v1` / `collaboration` groups; MiMo Flash enables response restoration only. The request-local map restores only missing/null namespaces on advertised native function calls, preserving their arguments and IDs. Unrelated MCP/Code Mode groups and history remain intact. Active mapped Responses require identity response encoding and SSE or JSON; SSE is relayed incrementally with an 8 MiB per-event limit (also the nonstream JSON limit). Guardian requests explicitly bypass both stages. Kimi request flattening and mapping use only top-level `tools` native descriptors. MiMo Flash's response-only map reads native descriptors from the current request's top-level `tools` and immediate `input[type=additional_tools].tools` containers, preserving the complete request bytes.
 
@@ -549,7 +552,7 @@ The tracked templates write machine paths as `@HOME@`; the sync script substitut
 install (Codex accepts only absolute paths in these fields).
 
 Model cards carry only model deltas (model, `model_provider`, reasoning effort, context/compact windows,
-`web_search`, `model_catalog_json`). The ten third-party gateway definitions live in
+`web_search`, `model_catalog_json`). The eleven third-party gateway definitions live in
 `codex-agent/model-providers.toml`; sync installs them as a marked block in the shared base config so resume can
 resolve a provider used earlier in the same conversation. `glm-flash`, `mimo-fast`, and `mimo-flash` now have distinct
 provider IDs because they use distinct gateway ports. Legacy sessions recorded with the shared `glm` or `mimo` IDs
@@ -573,7 +576,7 @@ Qwen uses context **983616** and compact limit **737712**, preserving its absent
 cards retain 1048576/786432. Their eight efforts stay **max**. Official advertised/default levels stay intact:
 MiMo's snapshot omits max (user reports official confirmation); Qwen advertises low/medium/xhigh.
 Informational notes expose these differences. Mock forwarding is not vendor acceptance.
-Hy separately uses the repository-authored compatibility entry described above; its high effort and guardian transport do not alter these official sources.
+Hy and MiniMax separately use the repository-authored compatibility entries described above; their effort settings and guardian transport do not alter these official sources. MiniMax has no tracked official source file or file hash; its entry was assembled by hand from MiniMax's official documentation.
 
 DS/GLM/Kimi/Qwen guardian transport uses direct tools with Lite disabled; MiMo retains native
 Code Mode/Responses Lite and `additional_tools`. Native 0.162.1 has stable/default-true
@@ -868,6 +871,7 @@ codex-agent/
     mimo/config.toml
     mimo-fast/config.toml
     mimo-flash/config.toml
+    minimax/config.toml
     qwen/config.toml
     local/config.toml
     gpt-6-astra/config.toml

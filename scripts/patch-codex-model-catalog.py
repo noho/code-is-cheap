@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble official catalogs, authored Hy metadata and the local fallback.
+"""Assemble official catalogs, authored Hy/MiniMax metadata and the local fallback.
 
 Official cloud inputs are byte-verified tracked snapshots, preserved in full. Only the
 user-authorized GLM Flash identity derivation and independent native guardian
@@ -25,7 +25,7 @@ from pathlib import Path
 HOME = Path.home()
 SHARED_HOME = Path(os.environ.get("CODEX_SHARED_HOME", HOME / ".codex"))
 CATALOG_DIR = SHARED_HOME / "model-catalogs"
-DEFAULT_PROFILES = ["ds-flash", "glm", "glm-flash", "hy", "kimi", "local", "mimo", "mimo-fast", "mimo-flash", "qwen"]
+DEFAULT_PROFILES = ["ds-flash", "glm", "glm-flash", "hy", "kimi", "local", "mimo", "mimo-fast", "mimo-flash", "minimax", "qwen"]
 TARGET_ENTRY = "codex-auto-review"
 WANT_TOOL_MODE = "direct"
 EXPECTED_BEFORE = "code_mode_only"
@@ -328,9 +328,56 @@ def hy_catalog(native: dict, cards_dir: Path) -> dict:
     return {"models": [hy_session_entry(), guardian_entry(native, "hy")]}
 
 
+def minimax_session_entry() -> dict:
+    # Authored from MiniMax documentation; no model donor or capability certification.
+    return dict(
+        slug='MiniMax-M4', display_name='MiniMax-M4 (repository compatibility)',
+        description='Repository-authored compatibility metadata from MiniMax documentation; no capability certification.',
+        default_reasoning_level='max',
+        supported_reasoning_levels=[
+            dict(effort='low', description='Light reasoning'),
+            dict(effort='medium', description='Moderate reasoning'),
+            dict(effort='high', description='Enhanced reasoning'),
+            dict(effort='xhigh', description='Extra-high reasoning'),
+            dict(effort='max', description='Maximum reasoning'),
+        ],
+        supports_reasoning_summaries=True, shell_type='shell_command',
+        visibility='hide', supported_in_api=True, priority=99,
+        additional_speed_tiers=[], service_tiers=[], availability_nux=None, upgrade=None,
+        model_messages=None, include_skills_usage_instructions=False,
+        include_plugin_usage_instructions=False, include_apps_usage_instructions=False,
+        default_reasoning_summary='none', support_verbosity=False, default_verbosity=None,
+        apply_patch_tool_type='freeform', web_search_tool_type='text',
+        truncation_policy=dict(mode='bytes', limit=10000), supports_image_detail_original=False,
+        context_window=524288, max_context_window=524288, comp_hash=None,
+        effective_context_window_percent=95, experimental_supported_tools=[],
+        input_modalities=['text', 'image'], supports_parallel_tool_calls=True,
+        supports_search_tool=False, supports_experimental_context=False, use_responses_lite=False,
+        supports_reasoning_effort_updates=False, node_repl_auto_review_required=False,
+        node_repl_disabled=False, tool_mode='direct',
+        base_instructions='You are a coding assistant. Follow the user task using the advertised native tools. '
+        'Read files before reporting their contents. Honor sandbox and approval policy. '
+        'When the user explicitly requests an authorized escalation, use require_escalated with a clear justification. '
+        'Do not bypass a denied review. Report actual observed tool output accurately and finish concisely.')
+
+
+def minimax_catalog(native: dict, cards_dir: Path) -> dict:
+    """Repository-authored runtime metadata, independent of official snapshots."""
+    path = cards_dir / "minimax.config.toml"
+    card = tomllib.loads(path.read_text())
+    expected = dict(model="MiniMax-M4", model_provider="minimax", model_reasoning_effort="max",
+                    model_context_window=524288, model_auto_compact_token_limit=393216,
+                    model_catalog_json=str(CATALOG_DIR / "minimax.json"), web_search="disabled")
+    if card != expected or not CATALOG_DIR.is_absolute():
+        raise ValueError(f"minimax: {path}: card differs from approved MiniMax runtime contract")
+    return {"models": [minimax_session_entry(), guardian_entry(native, "minimax")]}
+
+
 def assemble(native: dict, profile: str, cards_dir: Path) -> dict:
     if profile == "hy":
         return hy_catalog(native, cards_dir)
+    if profile == "minimax":
+        return minimax_catalog(native, cards_dir)
     if profile in OFFICIAL:
         return official_catalog(native, profile, cards_dir)
     if profile != "local":

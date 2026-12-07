@@ -109,6 +109,18 @@
       "agent_message_fix": true,
       "native_agent_request_flatten": false,
       "native_agent_response_restore": false
+    },
+    {
+      "port": 8797,
+      "to": "MiniMax-M4",
+      "id_fix": false,
+      "json_fmt_fix": false,
+      "drop_tools_item": false,
+      "endpoint_id": "minimax",
+      "request_prefix": "/v1",
+      "agent_message_fix": true,
+      "native_agent_request_flatten": false,
+      "native_agent_response_restore": false
     }
   ]
 }

@@ -1,0 +1,8 @@
+# Repository-authored MiniMax runtime card; policy belongs to the shared home.
+model = "MiniMax-M4"
+model_provider = "minimax"
+model_reasoning_effort = "max"
+model_context_window = 524288
+model_auto_compact_token_limit = 393216
+model_catalog_json = "@HOME@/.codex/model-catalogs/minimax.json"
+web_search = "disabled"
