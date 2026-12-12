@@ -453,7 +453,7 @@ launcher 将流程交给 Codex，不改写会话元数据，也不自动选择�
 
 `gpt-6-astra` 留给重要、低频的任务；`gpt-6-sol` 用于日常消耗量大的任务，`gpt-6-luna` 负责低成本的批量任务。
 Astra 和 Sol 均提供三档 provider：默认名称使用 high，`-x` 使用 xhigh，`-max` 使用 max。
-Astra 三档上游均为 `gpt-6-astra`，Sol 三档上游均为 `gpt-6.1-sol`；Luna 保持 max。
+Astra 三档上游均为 `gpt-6.3-astra`，Sol 三档上游均为 `gpt-6.1-sol`；Luna 保持 max。
 这些订阅制 provider 使用账号登录，不需要 API key 或 shim。
 `sync-codex-agent.sh` 将 Sol 默认卡的模型和推理等级（GPT-6.1 Sol / high）同步到 `business` 的独立
 CODEX_HOME，只更新这两个顶层键，保留账号及其他本机设置。`gpt_codex` 仍选择 `gpt-6-sol`，
@@ -478,9 +478,9 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | 仓库编写的兼容目录 |
 | `local` | `qwen3.8-27b-local` | 用户可配置（默认 127.0.0.1:8080） | 无 | 目录补丁、不走沙箱或 shim |
-| `gpt-6-astra` | `gpt-6-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
-| `gpt-6-astra-x` | `gpt-6-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
-| `gpt-6-astra-max` | `gpt-6-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
+| `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
+| `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
+| `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
 | `gpt-6-sol` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-sol-x` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |

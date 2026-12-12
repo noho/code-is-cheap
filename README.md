@@ -493,7 +493,7 @@ The launcher leaves that flow to Codex without changing session metadata or sele
 
 `gpt-6-astra` is kept for important, low-volume work; `gpt-6-sol` runs the high-volume daily tasks and
 `gpt-6-luna` the low-cost bulk work. Astra and Sol each have three providers: the base name uses high,
-`-x` uses xhigh, and `-max` uses max. All Astra variants select `gpt-6-astra`; all Sol variants select
+`-x` uses xhigh, and `-max` uses max. All Astra variants select `gpt-6.3-astra`; all Sol variants select
 `gpt-6.1-sol`. Luna stays at max. These subscription providers use account login without API keys or shim.
 `sync-codex-agent.sh` copies the base Sol card's two defaults (GPT-6.1 Sol / high) into the separate
 `business` CODEX_HOME, leaving its account and other local settings intact.
@@ -520,9 +520,9 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | authored compatibility catalog |
 | `local` | `qwen3.8-27b-local` | user-configurable (default 127.0.0.1:8080) | none | patched catalog, runs unsandboxed, no shim |
-| `gpt-6-astra` | `gpt-6-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
-| `gpt-6-astra-x` | `gpt-6-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
-| `gpt-6-astra-max` | `gpt-6-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
+| `gpt-6-astra` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
+| `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
+| `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
 | `gpt-6-sol` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-sol-x` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
