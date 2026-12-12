@@ -16,7 +16,7 @@ description: "通过 claude-agent-run、codex-agent-run 或 agy-agent-run 启动
 | Codex | `codex-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax local gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business` |
 | Antigravity (`agy`) | `agy-agent-run` | `neon neon-x carbon hydrogen hydrogen-x` |
 
-Astra 与 Sol 均提供默认 high、`-x` xhigh 和 `-max` max 三档；Sol 上游为 `gpt-6.1-sol`。这些 provider 使用订阅登录，不需要 API key 或 shim；`business` 同步 Sol 默认 high，Luna 保持 max。旧 `gpt-6-astra-xhigh` 不再是受支持的 runner provider。
+Astra 与 Sol 均提供默认 high、`-x` xhigh 和 `-max` max 三档；Astra 上游为 `gpt-6.3-astra`，Sol 上游为 `gpt-6.1-sol`。这些 provider 使用订阅登录，不需要 API key 或 shim；`business` 同步 Sol 默认 high，Luna 保持 max。旧 `gpt-6-astra-xhigh` 不再是受支持的 runner provider。
 
 Antigravity (`agy`) 使用本机 `agy` 登录态（如 Google AI Ultra / Pro 订阅），不需要 API key 或 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若任务正文以 `/` 开头且需按纯字面发送，可透传 `-- --disable-slash-commands`。
 

@@ -25,9 +25,9 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 GPT_PROFILES = (
-    ("gpt-6-astra", "gpt-6-astra", "high"),
-    ("gpt-6-astra-x", "gpt-6-astra", "xhigh"),
-    ("gpt-6-astra-max", "gpt-6-astra", "max"),
+    ("gpt-6-astra", "gpt-6.3-astra", "high"),
+    ("gpt-6-astra-x", "gpt-6.3-astra", "xhigh"),
+    ("gpt-6-astra-max", "gpt-6.3-astra", "max"),
     ("gpt-6-sol", "gpt-6.1-sol", "high"),
     ("gpt-6-sol-x", "gpt-6.1-sol", "xhigh"),
     ("gpt-6-sol-max", "gpt-6.1-sol", "max"),
@@ -1516,7 +1516,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
     def test_subscription_runner_selection_aliases_and_resume_use_no_connections(self):
         self.stage_subscription_profiles()
         selections = [(p, p, m, e) for p, m, e in GPT_PROFILES]
-        selections += [("astra", "gpt-6-astra", "gpt-6-astra", "high"),
+        selections += [("astra", "gpt-6-astra", "gpt-6.3-astra", "high"),
                        ("sol", "gpt-6-sol", "gpt-6.1-sol", "high")]
         for provider, selected, model, effort in selections:
             for args in ((), ("--resume", "01a0d626-0a68-7913-8394-a73c79d0f977")):

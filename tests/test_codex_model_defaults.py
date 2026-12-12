@@ -15,9 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 GPT_PROFILES = (
-    ("gpt-6-astra", "gpt-6-astra", "high"),
-    ("gpt-6-astra-x", "gpt-6-astra", "xhigh"),
-    ("gpt-6-astra-max", "gpt-6-astra", "max"),
+    ("gpt-6-astra", "gpt-6.3-astra", "high"),
+    ("gpt-6-astra-x", "gpt-6.3-astra", "xhigh"),
+    ("gpt-6-astra-max", "gpt-6.3-astra", "max"),
     ("gpt-6-sol", "gpt-6.1-sol", "high"),
     ("gpt-6-sol-x", "gpt-6.1-sol", "xhigh"),
     ("gpt-6-sol-max", "gpt-6.1-sol", "max"),
