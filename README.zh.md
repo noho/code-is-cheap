@@ -277,7 +277,7 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 - `~/.local/bin` 已在 `PATH` 中，可以直接调用子 Agent runner。
 - 私有连接 JSON 中选定云端 runtime 的 `api_key` 已填入非空值。
 - 每个 Codex profile 的模型卡已部署为可读的 `~/.codex/<agent-id>.config.toml`（`business` 例外：`~/.codex-agent/business/config.toml`）。
-- `local` 服务地址由 `~/.config/agent-tools/endpoints.json` 中 `default` 或 `override` 下的 `local.claude.base_url`、`local.codex.base_url` 决定，默认 `http://127.0.0.1:8080`；健康检查使用对应 runtime 的 URL 加 `/health`（Codex 先去掉末尾 `/v1`），因此 Claude/Codex 可配置不同端口。
+- 使用 `local` 前，完成[本地模型设置](#本地模型设置)。
 
 凭据只保存在私有连接 JSON 中，不入仓库。
 
@@ -368,6 +368,33 @@ sub-agent-preflight --runtime codex --provider gpt-6-sol --cwd /path/to/workspac
 `--task` / `--task-file` / `--prompt-file` 必须且只能给一种非空白任务，不要求固定小节。成功输出 `key=value` 和
 已 quoting 的命令，失败不输出命令。`--label` 可选；仅需要文件读取证明时加 `--canary`，默认不创建 proof 文件或参数。
 token 不打印，也不写入 prompt。
+
+### 本地模型设置
+
+`local` 默认通过 Magnitude 运行 Mistral 5 Flash 422B IQ3。请单独配置 Magnitude，并在首次启动前运行一次以下命令，设置后端的上下文窗口。安装程序和启动器都不会自动更改这一设置。
+
+```bash
+~/.magnitude/bin/magnitude models context 'hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf' 256k
+```
+
+两个运行时使用的模型 ID 都与命令中的 ID 完全一致。
+
+| Runtime | Base URL | `api_key` |
+| --- | --- | --- |
+| Codex Responses | `http://127.0.0.1:10100/inference/v1` | 空字符串 `""` |
+| Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | 占位值 `local` |
+
+两个运行时的 effort 均为 `max`，上下文窗口为 **256K (262144)**，自动压缩阈值为 **224K (229376)**。两个 runner 都将输出上限交由各自的客户端决定。Claude 仍可能发送原生的 `max_tokens` 参数。
+
+启动前默认通过 `GET http://127.0.0.1:10100/health` 检查服务状态。两个运行时都会去掉基础 URL 末尾的斜杠，再匹配完整路径。匹配与主机名无关，也适用于私有配置中的覆盖地址。若 Codex 的路径恰好是 `/inference/v1`，或 Claude 的路径恰好是 `/inference/anthropic`，则请求同源的 `/health`。其他路径保留自定义前缀并追加 `/health`，其中 Codex 会先去掉末尾的 `/v1`。
+
+使用 `local_claude` 或 `local_codex` 启动交互式 CLI，使用 `local_codex_app` 启动 Codex 桌面端。通过 runner 执行任务时，使用 `claude-agent-run --provider local` 或 `codex-agent-run --provider local`。这五个命令都直连后端，不经过 shim。
+
+为兼容历史线程，Codex 继续使用 `local_llama` 作为 provider ID，现有安全策略保持不变。本地模型卡默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
+
+同步不会覆盖私有配置文件 `~/.config/agent-tools/endpoints.json` 中的已有条目。迁移到 Magnitude 时，将 `config/endpoints.example.json` 中完整的 `default.local` 对象复制到私有文件中，作为 `override.local`。这会设置两个运行时的 `base_url`、`upstream_model` 和 `api_key`，并替换旧的 Qwen 本地覆盖配置。保留私有 `default` 和所有其他条目。优先级仍为项目默认 → 私有 `default` → 私有 `override`。
+
+然后在更新后的仓库目录中依次运行 `./scripts/sync-agent-tools.sh` 和 `./scripts/sync-codex-agent.sh`，更新启动器、模型卡和 provider URL。第二个脚本会生成 Codex 模型目录，其中包含与命令完全一致的模型 ID 和 effort `max`，无需手动编辑。执行 `source ~/.zshrc` 或打开新 shell，再重新打开 Agent 会话。
 
 ### Runner 结果
 
@@ -477,7 +504,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + 目录补丁 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | 仓库编写的兼容目录 |
-| `local` | `qwen3.8-27b-local` | 用户可配置（默认 127.0.0.1:8080） | 无 | 目录补丁、不走沙箱或 shim |
+| `local` | Mistral 5 Flash 422B IQ3（精确 ID 见上） | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
@@ -588,12 +615,15 @@ python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.
 
 ### 切换 sandbox 模式
 
-共享 home 的 base `config.toml` 定义默认沙箱：`"workspace-write"`——写入限制在 workspace，
-`[sandbox_workspace_write] network_access = true` 保持网络放开（需要 shim 处于运行状态）。单个模型要例外，
-在它的模型卡里写 `sandbox_mode` 覆盖 base——`local` 就是这样拿到 `"danger-full-access"`（无沙箱，
-只在终端交互使用，不作为子 Agent 派发）。改卡后重跑 `./scripts/sync-codex-agent.sh`。
+共享 home 的 base `config.toml` 使用 `"workspace-write"` 将写入限制在 workspace。
+`[sandbox_workspace_write] network_access = true` 保持网络放开。使用 shim 的路由需要它处于运行状态。
+在模型卡中设置 `sandbox_mode` 可覆盖 base 策略。Codex 本地模型卡默认使用
+`"danger-full-access"`，不启用沙箱。Local 支持交互式 CLI、Codex 桌面端和 runner 派发。
+使用 `codex-agent-run --provider local --sandbox read-only` 可显式选择只读 runner 沙箱。
+改卡后重跑 `./scripts/sync-codex-agent.sh`。
 
-`local` 在共享 provider 注册表中直连 `local.codex` 指定的服务（默认 `http://127.0.0.1:8080/v1`）。
+`local` 直连 `local.codex` 指定的服务（默认 `http://127.0.0.1:10100/inference/v1`），不走 shim。
+其路由位于共享 provider 注册表中。
 
 ## 使用方式
 

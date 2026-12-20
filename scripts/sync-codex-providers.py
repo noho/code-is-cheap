@@ -55,7 +55,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base", required=True, type=Path)
     ap.add_argument("--registry", required=True, type=Path)
-    ap.add_argument("--local-base-url", help="User-owned local llama.cpp endpoint")
+    ap.add_argument("--local-base-url", help="User-owned local model endpoint")
     args = ap.parse_args()
 
     base = args.base

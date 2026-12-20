@@ -74,15 +74,27 @@ _claude_agent_max_context() {
 }
 
 _local_agent_require_service() {
-  local base_url
+  local base_url origin url_path
+  local runtime="${1:-claude}"
   base_url="$(_agent_tools_base_url local "${1:-claude}")" || return 1
-  [[ "${1:-claude}" == codex ]] && base_url="${base_url%/v1}"
+  # Magnitude exposes health at the server root, not under inference.
+  # Normalize first so private llama.cpp/custom URLs also accept trailing slashes.
+  while [[ "$base_url" == */ ]]; do base_url="${base_url%/}"; done
+  # Match only the selected runtime's root inference path, never the host or
+  # a suffix within a private custom prefix.
+  origin="${base_url#*://}"
+  origin="${base_url%%://*}://${origin%%/*}"
+  url_path="${base_url#"$origin"}"
+  case "$runtime:$url_path" in
+    codex:/inference/v1|claude:/inference/anthropic) base_url="$origin" ;;
+    *) [[ "$runtime" == codex ]] && base_url="${base_url%/v1}" ;;
+  esac
   command -v curl >/dev/null 2>&1 || {
     echo "curl 未安装" >&2
     return 1
   }
   curl -fsS --max-time 2 "${base_url%/}/health" >/dev/null 2>&1 || {
-    echo "本地模型服务未启动或不可访问，请检查 endpoints.json 的 local/claude URL" >&2
+    echo "本地模型服务未启动或不可访问，请检查 endpoints.json 的 local/${1:-claude} URL" >&2
     return 1
   }
 }
@@ -363,6 +375,7 @@ _codex_agent_launch() (
   local codex_home="$(_codex_agent_home "$agent_id")" || return 1
   local set_title=false
   local full_access=false
+  local helper
   local -a codex_args=()
 
   while (( $# > 0 )); do
@@ -439,7 +452,7 @@ _codex_agent_launch() (
   fi
 
   if [[ "$agent_id" == local ]]; then
-    local helper local_model model_option
+    local local_model model_option
     helper="$(_agent_tools_connection_helper)" || return 1
     local_model="$(python3 "$helper" --provider local --runtime codex --field upstream_model)" || return 1
     model_option="model=\"$local_model\""
@@ -450,7 +463,6 @@ _codex_agent_launch() (
   fi
   [[ "$full_access" == true ]] && codex_args=(--dangerously-bypass-approvals-and-sandbox "${codex_args[@]}")
   if [[ -n "${AGENT_RUN_ERROR_FD:-}" ]]; then
-    local helper
     helper="$(_agent_tools_connection_helper)" || return 1
     CODEX_HOME="$codex_home" CODEX_SQLITE_HOME="$codex_home" exec python3 "$helper" --exec-native -- codex "${codex_args[@]}"
   else
