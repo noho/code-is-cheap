@@ -2,9 +2,9 @@
 # (~/.codex/config.toml), which owns policy and machine-local
 # runtime state. Only model deltas live here.
 
-model = "qwen3.8-27b-local"
+model = "hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf"
 model_provider = "local_llama"
-model_reasoning_effort = "xhigh"
+model_reasoning_effort = "max"
 model_context_window = 262144
 model_auto_compact_token_limit = 229376
 model_catalog_json = "@HOME@/.codex/model-catalogs/local.json"
@@ -12,7 +12,7 @@ model_catalog_json = "@HOME@/.codex/model-catalogs/local.json"
 # Non-GPT gateways: keep the search tool off.
 web_search = "disabled"
 
-# local-only sandbox override: no sandbox on the local llama.cpp service.
+# local-only sandbox override: no sandbox on the local model service.
 sandbox_mode = "danger-full-access"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"

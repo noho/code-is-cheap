@@ -277,7 +277,10 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 - `~/.local/bin` 已在 `PATH` 中，可以直接调用子 Agent runner。
 - 私有连接 JSON 中选定云端 runtime 的 `api_key` 已填入非空值。
 - 每个 Codex profile 的模型卡已部署为可读的 `~/.codex/<agent-id>.config.toml`（`business` 例外：`~/.codex-agent/business/config.toml`）。
-- `local` 服务地址由 `~/.config/agent-tools/endpoints.json` 中 `default` 或 `override` 下的 `local.claude.base_url`、`local.codex.base_url` 决定，默认 `http://127.0.0.1:8080`；健康检查使用对应 runtime 的 URL 加 `/health`（Codex 先去掉末尾 `/v1`），因此 Claude/Codex 可配置不同端口。
+- `local` 默认使用 Magnitude + Mistral 5 Flash 422B IQ3：Claude 地址为 `http://127.0.0.1:10100/inference/anthropic`（占位 key `local`），Codex 地址为 `http://127.0.0.1:10100/inference/v1`（Responses，key 为空）。启动前均检查 `GET http://127.0.0.1:10100/health`；inference 子路径的 health 返回 404。支持末尾斜杠；私有 llama.cpp 地址仍在对应 runtime URL 后加 `/health`（Codex 先去掉末尾 `/v1`），保留自定义 base path。
+- 操作前提：先准备 Magnitude 后端，并在启动前显式执行 `~/.magnitude/bin/magnitude models context hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf 256k`；安装和 launcher 不会自动运行此命令。
+- 两个 runtime 的精确模型 ID 均为 `hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf`，effort 为 `max`，上下文 **262144**，自动压缩阈值 **229376**，不强制输出 token 上限。保留 `local_claude`、`local_codex`、两个 runner 的 `--provider local` 和 `local_codex_app` 名称；Codex 保留供历史线程使用的 `local_llama` provider ID、直连无 shim 路由和现有安全策略。
+- 已安装环境的私有 `~/.config/agent-tools/endpoints.json` 不会被同步覆盖。迁移时请显式设置完整的 `override.local.claude` 与 `override.local.codex` 对象，各含上述 `base_url`、`upstream_model`、`api_key`，替换旧 Qwen override。优先级仍为仓库默认 → 私有 `default` → 私有 `override`。获授权部署后，在包含已批准修改的 checkout 执行 `./scripts/sync-agent-tools.sh` 与 `./scripts/sync-codex-agent.sh`，更新 launcher 资源、模型卡、provider URL 和目录；执行 `source ~/.zshrc` 或新开 shell，并重新打开 Agent 会话。
 
 凭据只保存在私有连接 JSON 中，不入仓库。
 
@@ -477,7 +480,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + 目录补丁 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | 仓库编写的兼容目录 |
-| `local` | `qwen3.8-27b-local` | 用户可配置（默认 127.0.0.1:8080） | 无 | 目录补丁、不走沙箱或 shim |
+| `local` | Mistral 5 Flash 422B IQ3（精确 ID 见上） | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
@@ -593,7 +596,7 @@ python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.
 在它的模型卡里写 `sandbox_mode` 覆盖 base——`local` 就是这样拿到 `"danger-full-access"`（无沙箱，
 只在终端交互使用，不作为子 Agent 派发）。改卡后重跑 `./scripts/sync-codex-agent.sh`。
 
-`local` 在共享 provider 注册表中直连 `local.codex` 指定的服务（默认 `http://127.0.0.1:8080/v1`）。
+`local` 在共享 provider 注册表中直连 `local.codex` 指定的服务（默认 `http://127.0.0.1:10100/inference/v1`）。
 
 ## 使用方式
 

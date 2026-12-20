@@ -283,6 +283,10 @@ class NativeParserTests(unittest.TestCase):
                     self.assertIn('models',parsed)
                     if profile == 'local':
                         self.assertEqual(output['models'][:-1], module.patch(copy.deepcopy(self.native))[0]['models'])
+                        selected = output['models'][-1]
+                        self.assertEqual(selected['slug'], tomllib.loads((home/'local.config.toml').read_text())['model'])
+                        self.assertEqual(selected['default_reasoning_level'], 'max')
+                        self.assertEqual([x['effort'] for x in selected['supported_reasoning_levels']], ['max'])
 
     def test_actual_nested_native_rejection(self):
         with tempfile.TemporaryDirectory() as temp:

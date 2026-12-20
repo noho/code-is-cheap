@@ -98,13 +98,13 @@
     },
     "local": {
       "claude": {
-        "base_url": "http://127.0.0.1:8080",
-        "upstream_model": "qwen3.8-27b-local",
+        "base_url": "http://127.0.0.1:10100/inference/anthropic",
+        "upstream_model": "hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf",
         "api_key": "local"
       },
       "codex": {
-        "base_url": "http://127.0.0.1:8080/v1",
-        "upstream_model": "qwen3.8-27b-local",
+        "base_url": "http://127.0.0.1:10100/inference/v1",
+        "upstream_model": "hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf",
         "api_key": ""
       }
     },

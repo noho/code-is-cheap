@@ -301,7 +301,10 @@ Prerequisites:
 - `~/.local/bin` is on `PATH` so the child-agent runners can be invoked by name.
 - The selected cloud runtime has a nonempty `api_key` in the private connection JSON.
 - Each Codex profile has its model card deployed at `~/.codex/<agent-id>.config.toml` (`business` excepted: `~/.codex-agent/business/config.toml`).
-- Local service URLs come from `local.claude.base_url` and `local.codex.base_url` under `default` or `override` in `~/.config/agent-tools/endpoints.json`, defaulting to `http://127.0.0.1:8080`; health checks use the matching runtime URL plus `/health` (Codex first removes a terminal `/v1`), so Claude and Codex can use different local ports.
+- The `local` default is Magnitude with Mistral 5 Flash 422B IQ3: Claude uses `http://127.0.0.1:10100/inference/anthropic` (placeholder key `local`), and Codex uses `http://127.0.0.1:10100/inference/v1` (Responses, empty key). Both check `GET http://127.0.0.1:10100/health` before launch; inference subpath health URLs return 404. Trailing slashes are accepted. Private llama.cpp endpoints retain `/health` appended to the runtime URL (Codex removes terminal `/v1`); custom base paths are preserved.
+- Operator prerequisite: prepare the Magnitude backend and explicitly run `~/.magnitude/bin/magnitude models context hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf 256k` before launching; installation and launchers do not run this command automatically.
+- Both runtimes select exact model `hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf`, effort `max`, context **262144**, and auto compact **229376**, without forcing output token limits. `local_claude`, `local_codex`, both runners' `--provider local`, and `local_codex_app` retain their names; Codex keeps provider ID `local_llama` for saved threads, direct routing without a shim, and the existing security policy.
+- Existing installations keep their private `~/.config/agent-tools/endpoints.json` entries: sync never overwrites them. To migrate, explicitly set complete `override.local.claude` and `override.local.codex` objects, each with `base_url`, `upstream_model`, and `api_key` as above; replace any old Qwen override. Resolution remains factory defaults → private `default` → private `override`. After an authorized deployment, run `./scripts/sync-agent-tools.sh` and `./scripts/sync-codex-agent.sh` from the approved checkout to refresh launcher resources, cards, provider URL, and catalog; reload the shell with `source ~/.zshrc` or open a new shell, and reopen Agent sessions.
 
 Keep credentials only in the private connection JSON, outside the repository.
 
@@ -519,7 +522,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + patched catalog + message-id prefix fix |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | authored compatibility catalog |
-| `local` | `qwen3.8-27b-local` | user-configurable (default 127.0.0.1:8080) | none | patched catalog, runs unsandboxed, no shim |
+| `local` | Mistral 5 Flash 422B IQ3 (exact ID above) | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
@@ -649,7 +652,7 @@ running). For a per-model exception, set `sandbox_mode` in that model's card to 
 `local` gets `"danger-full-access"` (no sandbox; used from a terminal, not dispatched as a sub-agent). Re-run
 `./scripts/sync-codex-agent.sh` after editing a card.
 
-`local` connects directly to `local.codex` (default `http://127.0.0.1:8080/v1`); its route is in the shared provider registry.
+`local` connects directly to `local.codex` (default `http://127.0.0.1:10100/inference/v1`); its route is in the shared provider registry.
 
 ## Usage
 
