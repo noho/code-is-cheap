@@ -175,7 +175,10 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
             .replace('/Applications/ChatGPT.app', str(app))
             .replace('/usr/bin/open', str(self.bins / 'fake-open')))
         self.env['AGENT_TOOLS_FILE'] = str(launcher)
-        shutil.copy2(ROOT / 'scripts/compose-codex-app-config.py', self.bins)
+        composer = self.bins / 'compose-codex-app-config.py'
+        shutil.copy2(ROOT / 'scripts/compose-codex-app-config.py', composer)
+        composer.chmod(0o755)  # Match sync-agent-tools.sh's install mode.
+        self.assertEqual(shutil.which(composer.name, path=self.env['PATH']), str(composer))
         self.write_stub('fake-open', 'import sys\n')
         done = self.run_shell('local_codex_app "$2"', str(self.home))
         self.assertEqual(done.returncode, 0, done.stderr)

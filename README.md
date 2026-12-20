@@ -301,10 +301,7 @@ Prerequisites:
 - `~/.local/bin` is on `PATH` so the child-agent runners can be invoked by name.
 - The selected cloud runtime has a nonempty `api_key` in the private connection JSON.
 - Each Codex profile has its model card deployed at `~/.codex/<agent-id>.config.toml` (`business` excepted: `~/.codex-agent/business/config.toml`).
-- The `local` default is Magnitude with Mistral 5 Flash 422B IQ3: Claude uses `http://127.0.0.1:10100/inference/anthropic` (placeholder key `local`), and Codex uses `http://127.0.0.1:10100/inference/v1` (Responses, empty key). Both check `GET http://127.0.0.1:10100/health` before launch; inference subpath health URLs return 404. Trailing slashes are accepted. Private llama.cpp endpoints retain `/health` appended to the runtime URL (Codex removes terminal `/v1`); custom base paths are preserved.
-- Operator prerequisite: prepare the Magnitude backend and explicitly run `~/.magnitude/bin/magnitude models context hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf 256k` before launching; installation and launchers do not run this command automatically.
-- Both runtimes select exact model `hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf`, effort `max`, context **262144**, and auto compact **229376**, without forcing output token limits. `local_claude`, `local_codex`, both runners' `--provider local`, and `local_codex_app` retain their names; Codex keeps provider ID `local_llama` for saved threads, direct routing without a shim, and the existing security policy.
-- Existing installations keep their private `~/.config/agent-tools/endpoints.json` entries: sync never overwrites them. To migrate, explicitly set complete `override.local.claude` and `override.local.codex` objects, each with `base_url`, `upstream_model`, and `api_key` as above; replace any old Qwen override. Resolution remains factory defaults → private `default` → private `override`. After an authorized deployment, run `./scripts/sync-agent-tools.sh` and `./scripts/sync-codex-agent.sh` from the approved checkout to refresh launcher resources, cards, provider URL, and catalog; reload the shell with `source ~/.zshrc` or open a new shell, and reopen Agent sessions.
+- For `local`, complete [Local model setup](#local-model-setup).
 
 Keep credentials only in the private connection JSON, outside the repository.
 
@@ -394,6 +391,33 @@ task and appends a brief final-answer instruction. Exactly one non-whitespace `-
 is required; no headings are prescribed. It prints `key=value` and a quoted runnable command on success, no command on
 failure. `--label` is optional. Add `--canary` only when a file-read proof is needed; by default no proof files or arguments
 are created. The token is never printed or embedded in the prompt.
+
+### Local model setup
+
+`local` defaults to Mistral 5 Flash 422B IQ3 on Magnitude. Set up Magnitude separately, then run this command once before the first launch to set the backend’s context window. Neither the installer nor the launchers change it automatically.
+
+```bash
+~/.magnitude/bin/magnitude models context 'hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf' 256k
+```
+
+Both runtimes use the exact model ID in this command.
+
+| Runtime | Base URL | `api_key` |
+| --- | --- | --- |
+| Codex Responses | `http://127.0.0.1:10100/inference/v1` | Empty string `""` |
+| Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | Placeholder `local` |
+
+Both runtimes use effort `max`, a **256K (262144)** context window and a **224K (229376)** auto-compaction threshold. The runners leave output limits to each client. Claude may still send its native `max_tokens` parameter.
+
+The default prelaunch health check is `GET http://127.0.0.1:10100/health`. Both runtimes strip trailing slashes from the base URL and match the full path regardless of host, including for private overrides. An exact match on `/inference/v1` for Codex or `/inference/anthropic` for Claude maps to `/health` on the same origin. For all other paths, both preserve custom prefixes and append `/health`. Codex first removes a terminal `/v1`.
+
+Use `local_claude` or `local_codex` for interactive CLI sessions and `local_codex_app` for Codex desktop. For runner jobs, use `claude-agent-run --provider local` or `codex-agent-run --provider local`. All five commands connect directly without a shim.
+
+Codex retains the `local_llama` provider ID for saved threads and keeps its existing security policy. The local card defaults to `danger-full-access`. For read-only access, pass `--sandbox read-only` to the Codex runner.
+
+Sync preserves existing entries in `~/.config/agent-tools/endpoints.json`. To migrate to Magnitude, open `config/endpoints.example.json` and copy the entire `default.local` object into the private file as `override.local`. This sets `base_url`, `upstream_model` and `api_key` for both runtimes and replaces any old Qwen local override. Preserve the private `default` and all other entries. Precedence remains project defaults → private `default` → private `override`.
+
+Then run `./scripts/sync-agent-tools.sh` and `./scripts/sync-codex-agent.sh` from the updated checkout to refresh the launchers, cards and provider URL. The second script generates the Codex catalog with the exact model ID and effort `max`. No manual catalog edits are needed. Run `source ~/.zshrc` or open a new shell, then reopen Agent sessions.
 
 ### Runner results
 
@@ -646,13 +670,15 @@ unchanged; inspect that line separately. To roll back, close the session again a
 
 ### Switching sandbox mode
 
-The shared home's base `config.toml` defines the default sandbox: `"workspace-write"` — writes confined to the
-workspace, `[sandbox_workspace_write] network_access = true` keeps the network open (requires the shim to be
-running). For a per-model exception, set `sandbox_mode` in that model's card to override base — this is how
-`local` gets `"danger-full-access"` (no sandbox; used from a terminal, not dispatched as a sub-agent). Re-run
-`./scripts/sync-codex-agent.sh` after editing a card.
+The shared home's base `config.toml` sets `"workspace-write"` to confine writes to the workspace.
+`[sandbox_workspace_write] network_access = true` keeps the network open. Routes that use the shim require it to be running.
+Set `sandbox_mode` in a model card to override the base policy. The Codex local card defaults to
+`"danger-full-access"` with no sandbox. Local supports interactive CLI, Codex desktop and runner dispatch.
+Use `codex-agent-run --provider local --sandbox read-only` to explicitly select a read-only runner sandbox.
+Re-run `./scripts/sync-codex-agent.sh` after editing a card.
 
-`local` connects directly to `local.codex` (default `http://127.0.0.1:10100/inference/v1`); its route is in the shared provider registry.
+`local` connects directly to `local.codex` (default `http://127.0.0.1:10100/inference/v1`) without a shim.
+Its route is in the shared provider registry.
 
 ## Usage
 
