@@ -390,8 +390,8 @@ def assemble(native: dict, profile: str, cards_dir: Path) -> dict:
     entry = session_entry(generated, model, window)
     if entry is None:
         raise ValueError("local: cannot assemble direct session donor")
-    # The local card selects max; advertise it rather than inheriting an empty
-    # effort list from the generic direct-session fallback.
+    # Legacy local connections use max. Magnitude launches specialize this
+    # final entry from their own server metadata.
     entry["default_reasoning_level"] = "max"
     entry["supported_reasoning_levels"] = [dict(effort="max", description="Maximum reasoning")]
     generated["models"].append(entry)

@@ -171,7 +171,7 @@ bash install-code-is-cheap.sh
 
 Claude 启动时读取一份连接快照，只将选定 token 交给 Claude 进程，不放进 argv/settings JSON。Codex 云端保留逻辑模型卡/catalog 和 loopback provider ID；shim 每次请求读取一致的 URL/模型/key 快照，将普通逻辑模型和 `codex-auto-review` 映射到配置的上游模型，并自行添加选定 Bearer token。普通流式请求不会被缓冲，guardian 的重试行为单独保留。拒绝上游重定向，避免向其他地址转发 key。云端连接修改后下一次请求直接生效，无需 sync 或重启服务，App 会话也适用。
 
-`local.codex` 仍直接连接且不鉴权，`api_key` 必须为空；修改 URL 后需运行 `sync-codex-agent.sh`，模型在 CLI/App 启动时应用。`local.claude` 和其它 Claude 连接一样使用配置中的 URL/模型/token，初始 token 为 `local`。GPT/business 继续使用原有账号登录和模型卡。网关 API key 不写入 provider registry、catalog、App 配置或服务 plist；账号登录仍使用 Codex 的 auth 文件。仍清理继承的凭据环境变量；`600` 权限不隔离同用户运行的其他进程对文件的访问。
+`local.codex` 仍直接连接且不鉴权，`api_key` 必须为空；修改 URL 后需运行 `sync-codex-agent.sh`，模型在 CLI/App 启动时应用。`local.claude` 使用配置中的 URL 和 token，并按[本地模型设置](#本地模型设置)选择模型，初始 token 为 `local`。GPT/business 继续使用原有账号登录和模型卡。网关 API key 不写入 provider registry、catalog、App 配置或服务 plist；账号登录仍使用 Codex 的 auth 文件。仍清理继承的凭据环境变量；`600` 权限不隔离同用户运行的其他进程对文件的访问。
 
 ## 可选任务禁读边界（macOS）
 
@@ -371,30 +371,38 @@ token 不打印，也不写入 prompt。
 
 ### 本地模型设置
 
-`local` 默认通过 Magnitude 运行 Mistral 5 Flash 422B IQ3。请单独配置 Magnitude，并在首次启动前运行一次以下命令，设置后端的上下文窗口。安装程序和启动器都不会自动更改这一设置。
+请单独安装 Magnitude 和模型。项目安装和两个同步脚本均无需启动 Magnitude，不会加载模型或修改上下文，也无需新增密钥。首次使用本地启动器前，运行以下命令启动推理服务。
 
 ```bash
-~/.magnitude/bin/magnitude models context 'hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf' 256k
+~/.magnitude/bin/magnitude serve
 ```
 
-两个运行时使用的模型 ID 都与命令中的 ID 完全一致。
-
-| Runtime | Base URL | `api_key` |
+| 运行时 | 默认基础 URL | `api_key` |
 | --- | --- | --- |
 | Codex Responses | `http://127.0.0.1:10100/inference/v1` | 空字符串 `""` |
 | Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | 占位值 `local` |
 
-两个运行时的 effort 均为 `max`，上下文窗口为 **256K (262144)**，自动压缩阈值为 **224K (229376)**。两个 runner 都将输出上限交由各自的客户端决定。Claude 仍可能发送原生的 `max_tokens` 参数。
+每次调用 `local_claude`、`local_codex`、`local_codex_app`、`claude-agent-run --provider local` 或 `codex-agent-run --provider local`，启动器都会检查同源的 `/health` 并读取 `/inference/v1/models`。默认服务还会通过 `~/.magnitude/bin/magnitude models list --json` 检查安装和加载状态，请确保该路径下的程序可执行。其他源只使用各自服务返回的模型列表。
 
-启动前默认通过 `GET http://127.0.0.1:10100/health` 检查服务状态。两个运行时都会去掉基础 URL 末尾的斜杠，再匹配完整路径。匹配与主机名无关，也适用于私有配置中的覆盖地址。若 Codex 的路径恰好是 `/inference/v1`，或 Claude 的路径恰好是 `/inference/anthropic`，则请求同源的 `/health`。其他路径保留自定义前缀并追加 `/health`，其中 Codex 会先去掉末尾的 `/v1`。
+1. 优先选择唯一活跃的模型（`Ready`、`Requested` 或 `Loading`）。遇到 `Stopping` 时请等待停止后重试。排除加载失败、尚未安装完成或正在移除的模型。更新期间，若 API 仍列出原版本的完整 ID，该版本仍可参与选择。
+2. 空闲时（`Stopped` 或 `Unloaded`）若只有一个可用模型，即使已保存的默认 ID 过期，也会选用该模型。
+3. 空闲时若有多个可用模型，请在 `~/.config/agent-tools/endpoints.json`（权限 `600`）中将对应运行时的 `upstream_model` 设为列表中的完整 ID。新安装默认为 `""`，原有 ID 仅在此时用于选择。服务数据缺失、多个模型同时活跃或无法确定唯一模型时，启动器报错退出。
 
-使用 `local_claude` 或 `local_codex` 启动交互式 CLI，使用 `local_codex_app` 启动 Codex 桌面端。通过 runner 执行任务时，使用 `claude-agent-run --provider local` 或 `codex-agent-run --provider local`。这五个命令都直连后端，不经过 shim。
+**切换模型。** 在 Magnitude 中加载目标模型，或修改空闲时的默认 ID，然后重新启动。已有会话沿用原设置。启动器读取 `context_length`，在原生上限内按 7/8 设置自动压缩阈值（256K → 224K），优先选择 `max`，其次选择支持的最高兼容档位。输出上限交由客户端决定。
 
-为兼容历史线程，Codex 继续使用 `local_llama` 作为 provider ID，现有安全策略保持不变。本地模型卡默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
+没有兼容的推理档位时，Claude 使用 `CLAUDE_CODE_EFFORT_LEVEL=auto` 和 `MAX_THINKING_TOKENS=0`，避免发送 effort 和自适应思考参数。若模型声明的兼容档位只有 `none`，或需要覆盖继承的推理设置，Codex 会设置 `model_reasoning_effort="none"`。其他不支持推理的情况则省略该设置。
 
-同步不会覆盖私有配置文件 `~/.config/agent-tools/endpoints.json` 中的已有条目。迁移到 Magnitude 时，将 `config/endpoints.example.json` 中完整的 `default.local` 对象复制到私有文件中，作为 `override.local`。这会设置两个运行时的 `base_url`、`upstream_model` 和 `api_key`，并替换旧的 Qwen 本地覆盖配置。保留私有 `default` 和所有其他条目。优先级仍为项目默认 → 私有 `default` → 私有 `override`。
+Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端在 `~/.codex-agent/app-data/local/` 下为不同配置使用独立的应用目录。请使用启动器进行动态选择，直接运行 `codex -p local` 只会读取离线模板。
 
-然后在更新后的仓库目录中依次运行 `./scripts/sync-agent-tools.sh` 和 `./scripts/sync-codex-agent.sh`，更新启动器、模型卡和 provider URL。第二个脚本会生成 Codex 模型目录，其中包含与命令完全一致的模型 ID 和 effort `max`，无需手动编辑。执行 `source ~/.zshrc` 或打开新 shell，再重新打开 Agent 会话。
+**部署更新。** 同步会保留私有连接。如需从旧的自定义端点迁移，将 `config/endpoints.example.json` 中完整的 `default.local` 对象复制到私有文件的 `override.local`，保留其他条目。优先级从高到低为私有 `override`、私有 `default`、项目默认值。在更新后的仓库中执行以下命令，再重新打开会话。
+
+```bash
+./scripts/sync-agent-tools.sh
+./scripts/sync-codex-agent.sh
+source ~/.zshrc
+```
+
+修改 Codex URL 后需重跑第二个同步脚本，切换模型无需同步。继续使用 llama.cpp 等自定义路径时，请指定 URL 和模型 ID。与上表对应运行时路径不完全匹配的端点保留固定参数和原健康检查逻辑（去除末尾斜杠，Codex 再去除末尾 `/v1`，然后追加 `/health`）。两个运行时均直连服务，不经过 shim。Codex 保留历史线程的 `local_llama` ID，默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
 
 ### Runner 结果
 
@@ -504,7 +512,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + 目录补丁 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | 仓库编写的兼容目录 |
-| `local` | Mistral 5 Flash 422B IQ3（精确 ID 见上） | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
+| `local` | 启动时动态选择 | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |

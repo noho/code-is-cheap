@@ -158,6 +158,7 @@ for src in "$repo_root"/codex-agent/bin/*; do
 done
 
 # --- shim routes ------------------------------------------------------------
+install -m 644 "$repo_root/scripts/local_magnitude.py" "$target_root/bin/local_magnitude.py"
 install -m 755 "$repo_root/scripts/agent-endpoint.py" "$target_root/bin/agent-endpoint.py"
 install -m 600 "$repo_root/config/endpoints.example.json" "$target_root/bin/agent-endpoints.defaults.json.tmp.$$"
 mv "$target_root/bin/agent-endpoints.defaults.json.tmp.$$" "$target_root/bin/agent-endpoints.defaults.json"

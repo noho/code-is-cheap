@@ -1,0 +1,6 @@
+# Dynamic local model selection
+
+1. Keep the existing local launcher names, private connection precedence, saved-thread provider ID and safety settings. Remove the physical model pin from new installations. Keep sync and endpoint inspection offline. Retain static settings for legacy custom paths.
+2. Resolve once per local launch. Check health and read bounded same-origin Magnitude metadata. Join exact IDs to installed residency from the local CLI only for its own server. Prefer a unique loaded/loading model, then a sole servable model, then an exact private default when idle. Reject inconsistent, unsafe or ambiguous results before native launch.
+3. Derive context, 7/8 compaction within native limits, modalities and supported effort. Pass Claude settings and Codex overrides without shell evaluation. Reuse the offline generated local catalog donor and guardian, isolating dynamic catalogs by content and desktop configs across selections. Preserve sandbox boundaries and output defaults.
+4. Cover selection, failure handling, legacy paths, private settings, CLI, runners, desktop, concurrency and native catalog parsing in isolated offline fixtures. Update both READMEs for installation, rollout, switching and fallback. Report checks and remaining uncertainties to the controller, who owns live model management, review and Git delivery.

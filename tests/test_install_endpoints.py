@@ -80,6 +80,7 @@ def conn(
 def stage_helper(bins):
     bins.mkdir(parents=True, exist_ok=True)
     shutil.copy2(HELPER, bins / HELPER.name)
+    shutil.copy2(ROOT / "scripts/local_magnitude.py", bins)
     shutil.copyfile(
         ROOT / "config/endpoints.example.json", bins / "agent-endpoints.defaults.json"
     )
@@ -1138,6 +1139,7 @@ class EndpointTests(unittest.TestCase):
             card.parent.mkdir()
             card.write_text('model="qwen3.8-27b-local"\nmodel_provider="local_llama"\n')
             doc = copy.deepcopy(FACTORY)
+            doc["default"]["local"]["codex"]["base_url"] = "http://127.0.0.1:8080/v1"
             doc["default"]["local"]["codex"]["upstream_model"] = "local/selected-model"
             private_doc(home, doc)
             env = fixture_env(HOME=temp, PATH=str(bins) + ":" + os.environ["PATH"])
@@ -1157,7 +1159,7 @@ class EndpointTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(
                 capture.read_text().splitlines(),
-                ["exec", "-c", 'model="local/selected-model"', "-p", "local", "ping"],
+                ["exec", "-c", 'model="local/selected-model"', "-c", 'model_reasoning_effort="max"', "-p", "local", "ping"],
             )
             base = home / ".codex/config.toml"
             base.write_text('model="gpt-6-sol"\n')
@@ -1222,6 +1224,8 @@ class EndpointTests(unittest.TestCase):
             )
             curl.chmod(0o755)
             doc = copy.deepcopy(FACTORY)
+            for value in doc["default"]["local"].values():
+                value["upstream_model"] = "legacy-model"
             doc["default"]["local"]["claude"]["base_url"] = "http://127.0.0.1:8090"
             doc["default"]["local"]["codex"]["base_url"] = "http://127.0.0.1:8091/v1"
             private_doc(home, doc)

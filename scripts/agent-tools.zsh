@@ -93,7 +93,7 @@ _local_agent_require_service() {
     echo "curl 未安装" >&2
     return 1
   }
-  curl -fsS --max-time 2 "${base_url%/}/health" >/dev/null 2>&1 || {
+  curl -q --globoff -fsS --max-time 2 "${base_url%/}/health" >/dev/null 2>&1 || {
     echo "本地模型服务未启动或不可访问，请检查 endpoints.json 的 local/${1:-claude} URL" >&2
     return 1
   }
@@ -315,6 +315,18 @@ _codex_agent_app() (
   workspace="${workspace:A}"
   workspace_url="$(jq -rn --arg path "$workspace" '"codex://threads/new?path=\($path | @uri)"')" || return 1
 
+  local local_options
+  if [[ "$agent_id" == local ]]; then
+    local helper digest
+    helper="$(_agent_tools_connection_helper)" || return 1
+    local_options="$(CODEX_HOME="$codex_home" python3 "$helper" --local-codex-options)" || return 1
+    # Distinct desktop selections must not share a mutable composed home
+    # or an Electron instance. Keep legacy custom endpoints in their old home.
+    if [[ "$local_options" == *$'\n'model_catalog_json=* ]]; then
+      digest="$(print -r -- "$local_options" | shasum -a 256)" || return 1
+      user_data="$user_data/${digest%% *}"
+    fi
+  fi
   mkdir -p "$user_data" || return 1
 
   # The desktop app reads $CODEX_HOME/config.toml in full and has no -p card
@@ -331,10 +343,7 @@ _codex_agent_app() (
     mkdir -p "$app_home" || return 1
     local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
     if [[ "$agent_id" == local ]]; then
-      local helper local_model
-      helper="$(_agent_tools_connection_helper)" || return 1
-      local_model="$(python3 "$helper" --provider local --runtime codex --field upstream_model)" || return 1
-      compose_args+=(--model "$local_model")
+      compose_args+=(--local-options "$local_options")
     fi
     compose-codex-app-config.py "${compose_args[@]}" || return 1
     [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
@@ -452,13 +461,16 @@ _codex_agent_launch() (
   fi
 
   if [[ "$agent_id" == local ]]; then
-    local local_model model_option
+    local local_options option
+    local -a overrides=()
     helper="$(_agent_tools_connection_helper)" || return 1
-    local_model="$(python3 "$helper" --provider local --runtime codex --field upstream_model)" || return 1
-    model_option="model=\"$local_model\""
+    local_options="$(CODEX_HOME="$codex_home" python3 "$helper" --local-codex-options)" || return 1
+    for option in "${(@f)local_options}"; do
+      overrides+=(-c "$option")
+    done
     case "${codex_args[1]:-}" in
-      exec|resume|review) codex_args=("${codex_args[1]}" -c "$model_option" "${(@)codex_args[2,-1]}") ;;
-      *) codex_args=(-c "$model_option" "${codex_args[@]}") ;;
+      exec|resume|review) codex_args=("${codex_args[1]}" "${overrides[@]}" "${(@)codex_args[2,-1]}") ;;
+      *) codex_args=("${overrides[@]}" "${codex_args[@]}") ;;
     esac
   fi
   [[ "$full_access" == true ]] && codex_args=(--dangerously-bypass-approvals-and-sandbox "${codex_args[@]}")

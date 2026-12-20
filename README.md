@@ -180,7 +180,7 @@ In your initialized file, retain the existing `default` block and add the overri
 
 Claude resolves one connection snapshot at launch and passes only its selected token to the Claude process, outside argv/settings JSON. Codex cloud profiles keep their logical model cards/catalogs and loopback provider IDs. The shim resolves one URL/model/key snapshot per request, maps the ordinary logical model and `codex-auto-review` to the configured upstream model, and supplies the selected Bearer token itself. Ordinary streams remain unbuffered; guardian retry behavior remains separate. Upstream redirects are rejected to avoid forwarding a key to another destination. Cloud URL/model/key edits affect the next request without sync or service restart, including app sessions.
 
-`local.codex` remains a direct, unauthenticated connection (`api_key` must be empty); its URL requires `sync-codex-agent.sh`, while its model is applied at CLI/app launch. `local.claude` uses the configured URL/model/token just like other Claude connections; its initial token is `local`. GPT/business profiles continue to use their existing account login and model cards. Gateway API keys are not written into provider registries, catalogs, app config or service plists; account login still uses Codex's auth files. Inherited credential environment variables are still scrubbed; mode `600` does not isolate the file from other processes running as the same user.
+`local.codex` remains a direct, unauthenticated connection (`api_key` must be empty); its URL requires `sync-codex-agent.sh`, while its model is applied at CLI/app launch. `local.claude` uses the configured URL and token with [local model selection](#local-model-setup); its initial token is `local`. GPT/business profiles continue to use their existing account login and model cards. Gateway API keys are not written into provider registries, catalogs, app config or service plists; account login still uses Codex's auth files. Inherited credential environment variables are still scrubbed; mode `600` does not isolate the file from other processes running as the same user.
 
 ## Optional task read restrictions (macOS)
 
@@ -394,30 +394,38 @@ are created. The token is never printed or embedded in the prompt.
 
 ### Local model setup
 
-`local` defaults to Mistral 5 Flash 422B IQ3 on Magnitude. Set up Magnitude separately, then run this command once before the first launch to set the backend’s context window. Neither the installer nor the launchers change it automatically.
+Install Magnitude separately and install a model. The project installer and both sync scripts work while Magnitude is stopped. They never load a model or change its context. No new key is needed. Start the inference service before the first local launch.
 
 ```bash
-~/.magnitude/bin/magnitude models context 'hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf' 256k
+~/.magnitude/bin/magnitude serve
 ```
 
-Both runtimes use the exact model ID in this command.
-
-| Runtime | Base URL | `api_key` |
+| Runtime | Default base URL | `api_key` |
 | --- | --- | --- |
 | Codex Responses | `http://127.0.0.1:10100/inference/v1` | Empty string `""` |
 | Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | Placeholder `local` |
 
-Both runtimes use effort `max`, a **256K (262144)** context window and a **224K (229376)** auto-compaction threshold. The runners leave output limits to each client. Claude may still send its native `max_tokens` parameter.
+Each invocation of `local_claude`, `local_codex`, `local_codex_app`, `claude-agent-run --provider local` or `codex-agent-run --provider local` checks `/health` and reads `/inference/v1/models` on the configured origin. On the default server it also runs `~/.magnitude/bin/magnitude models list --json` to check installation and residency. Keep that executable available at this path. Other origins use their own model list alone.
 
-The default prelaunch health check is `GET http://127.0.0.1:10100/health`. Both runtimes strip trailing slashes from the base URL and match the full path regardless of host, including for private overrides. An exact match on `/inference/v1` for Codex or `/inference/anthropic` for Claude maps to `/health` on the same origin. For all other paths, both preserve custom prefixes and append `/health`. Codex first removes a terminal `/v1`.
+1. A single active model (`Ready`, `Requested` or `Loading`) wins. During `Stopping`, wait and retry. Failed loads, incomplete installations and removals are excluded. An existing version can remain eligible during an update if the API advertises its exact ID.
+2. When idle (`Stopped` or `Unloaded`), the only servable model wins, even if a saved default is stale.
+3. With several idle models, set the runtime’s `upstream_model` to an exact advertised ID in `~/.config/agent-tools/endpoints.json` (mode `600`). Fresh defaults use `""`. Existing IDs remain idle tie-breakers. Missing service data, multiple active models or an unresolved choice stop the launch.
 
-Use `local_claude` or `local_codex` for interactive CLI sessions and `local_codex_app` for Codex desktop. For runner jobs, use `claude-agent-run --provider local` or `codex-agent-run --provider local`. All five commands connect directly without a shim.
+**Switching.** Load the desired model in Magnitude or change the idle default, then launch again. Existing sessions retain their settings. The launchers use the reported `context_length`, compact at 7/8 within native limits (256K → 224K), and request the highest advertised compatible effort up to `max`. Output limits remain with the client.
 
-Codex retains the `local_llama` provider ID for saved threads and keeps its existing security policy. The local card defaults to `danger-full-access`. For read-only access, pass `--sandbox read-only` to the Codex runner.
+Without a compatible reasoning level, Claude uses `CLAUDE_CODE_EFFORT_LEVEL=auto` and `MAX_THINKING_TOKENS=0` to suppress effort and adaptive thinking. Codex sets `model_reasoning_effort="none"` when `none` is the only compatible advertised level or when it must clear an inherited effort. Otherwise it omits the unsupported setting.
 
-Sync preserves existing entries in `~/.config/agent-tools/endpoints.json`. To migrate to Magnitude, open `config/endpoints.example.json` and copy the entire `default.local` object into the private file as `override.local`. This sets `base_url`, `upstream_model` and `api_key` for both runtimes and replaces any old Qwen local override. Preserve the private `default` and all other entries. Precedence remains project defaults → private `default` → private `override`.
+Codex builds a catalog for the selected ID and metadata from the synced template. Desktop selections use separate app homes under `~/.codex-agent/app-data/local/`. Use the launchers for discovery. Bare `codex -p local` reads the offline template.
 
-Then run `./scripts/sync-agent-tools.sh` and `./scripts/sync-codex-agent.sh` from the updated checkout to refresh the launchers, cards and provider URL. The second script generates the Codex catalog with the exact model ID and effort `max`. No manual catalog edits are needed. Run `source ~/.zshrc` or open a new shell, then reopen Agent sessions.
+**Rollout.** Sync preserves private connections. To migrate an old custom endpoint, copy the full `default.local` object from `config/endpoints.example.json` into private `override.local`, keeping other entries. Private overrides take precedence over private defaults, then project defaults. From the updated checkout run the following commands and reopen sessions.
+
+```bash
+./scripts/sync-agent-tools.sh
+./scripts/sync-codex-agent.sh
+source ~/.zshrc
+```
+
+Run the second sync again after changing the Codex URL. Model switches require no sync. To keep a custom llama.cpp or other legacy path, specify its URL and model ID. Paths outside the exact runtime paths above retain fixed settings and the existing health check (trim trailing slashes, strip a terminal Codex `/v1`, append `/health`). Both runtimes connect directly without the shim. Codex keeps `local_llama` for saved threads and defaults to `danger-full-access`. For read-only runs pass `--sandbox read-only` to the Codex runner.
 
 ### Runner results
 
@@ -546,7 +554,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + patched catalog + message-id prefix fix |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | authored compatibility catalog |
-| `local` | Mistral 5 Flash 422B IQ3 (exact ID above) | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
+| `local` | Selected at launch | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
