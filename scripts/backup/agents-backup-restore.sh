@@ -124,6 +124,7 @@ backup_environment() {
     ".config/zsh/agent-tools.local.zsh"
     ".config/agent-tools/endpoints.json"
     ".local/bin/agent-endpoint.py"
+    ".local/bin/local_magnitude.py"
     ".local/bin/agent-endpoints.defaults.json"
     ".tmux.conf"
     ".local/bin/sub-agent-preflight"
@@ -371,7 +372,8 @@ relocate_configuration() {
   relocate_file "$HOME/Library/LaunchAgents/com.leo.codex-auto-review-shim.plist" "$old_home" "$HOME"
 
   for config_file in "$HOME/.codex/config.toml" "$HOME/.codex/"*.config.toml \
-    "$HOME/.codex-agent/app-data/"*/home/config.toml; do
+    "$HOME/.codex-agent/app-data/"*/home/config.toml \
+    "$HOME/.codex-agent/app-data/local/"*/home/config.toml; do
     relocate_file "$config_file" "$old_home" "$HOME"
   done
 
@@ -412,6 +414,7 @@ restore_environment() {
     ".config/zsh/agent-tools.local.zsh"
     ".config/agent-tools/endpoints.json"
     ".local/bin/agent-endpoint.py"
+    ".local/bin/local_magnitude.py"
     ".local/bin/agent-endpoints.defaults.json"
     ".tmux.conf"
     ".local/bin/sub-agent-preflight"
@@ -524,6 +527,11 @@ restore_environment() {
   if [[ -f "$HOME/.config/zsh/agent-tools.local.zsh" ]]; then
     chmod 600 "$HOME/.config/zsh/agent-tools.local.zsh"
   fi
+  for relative_path in "${restore_paths[@]}"; do
+    if [[ "$relative_path" == ".local/bin/local_magnitude.py" && -f "$HOME/$relative_path" && ! -L "$HOME/$relative_path" ]]; then
+      chmod 644 "$HOME/$relative_path"
+    fi
+  done
   for relative_path in sub-agent-preflight compose-codex-app-config.py repair-codex-reasoning-history.py agent-endpoint.py \
     agent-sandbox agent-sandbox-launch.mjs install-agent-sandbox.sh; do
     if [[ -f "$HOME/.local/bin/$relative_path" ]]; then

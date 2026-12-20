@@ -650,6 +650,8 @@ def main():
     provider = options["--provider"]
     if runtime == "claude" or provider not in {"gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max", "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna", "business"}:
         connection = helper.connection(provider, runtime, require_key=True)
+        if provider == "local" and helper.magnitude_endpoint(connection, runtime):
+            require_readable(Path(__file__).resolve().with_name("local_magnitude.py"), denies)
     write_roots, original_write_denies = write_boundary(runtime, provider, cwd, denies)
     validate_result_contract(options, command, write_roots, original_write_denies, denies)
     for path in outputs:

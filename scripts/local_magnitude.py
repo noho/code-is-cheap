@@ -34,6 +34,10 @@ def probe(command, source, read_json):
     # the sandbox's network proxy and private temporary directory.
     env = {k: v for k, v in os.environ.items()
            if k.lower() in {"home", "path", "tmpdir", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}}
+    if command[0] == "curl":
+        for name in ("CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"):
+            if name in os.environ:
+                env[name] = os.environ[name]
     try:
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, env=env) as proc:
@@ -177,7 +181,7 @@ def codex_settings(value, home, read_json):
         config = base | card
         route = config["model_providers"]["local_llama"]["base_url"]
         if (not isinstance(route, str) or route.rstrip("/") != value["base_url"]
-                or config["model_provider"] != "local_llama" or config["model"] != "local"):
+                or config["model_provider"] != "local_llama"):
             raise ValueError
         source = Path(config["model_catalog_json"])
         with source.open("rb") as stream:
@@ -187,7 +191,10 @@ def codex_settings(value, home, read_json):
         entries = read_json(raw)["models"]
         entry = entries[-1]
         guardian, = (m for m in entries if m["slug"] == "codex-auto-review")
-        if (entry["slug"] != "local" or entry["tool_mode"] != "direct"
+        # The installed static ID can differ from today's private default.
+        # Reject pre-discovery templates even when their card and slug match.
+        if (entry["slug"] != config["model"] or entry["description"] != "Local model template v1"
+                or entry["tool_mode"] != "direct"
                 or entry["shell_type"] != "unified_exec" or not entry["base_instructions"]
                 or entry["use_responses_lite"] is not False or guardian["tool_mode"] != "direct"
                 or selected["model"] == guardian["slug"]):
@@ -199,6 +206,7 @@ def codex_settings(value, home, read_json):
         compact = min(selected["compact"], context * percent // 100, context * 9 // 10)
         levels = selected["levels"]
         entry.update(slug=selected["model"], display_name=selected["model"],
+                     description="Third-party model profile",
                      context_window=context, max_context_window=context,
                      input_modalities=selected["modalities"],
                      default_reasoning_level=levels[-1] if levels else None,

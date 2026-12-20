@@ -85,6 +85,21 @@ class SessionTemplateTests(unittest.TestCase):
                 self.assertIsNone(module.session_entry({'models': [self.direct | changed]}, 'local', 100))
         self.assertIsNone(module.session_entry({'models': [self.direct]}, self.direct['slug'], 100))
 
+    def test_local_static_fallback_skips_native_collisions_and_unsafe_ids(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            stage_cards(home)
+            path = home/'local.config.toml'
+            original = path.read_bytes()
+            for model in ('', 'codex-auto-review', self.direct['slug'], 'x'*513, 'bad\0id'):
+                module.stage_local_default(NATIVE, home, model)
+                self.assertEqual(path.read_bytes(), original)
+            custom = 'vendor/model&tag|$(false)[1m]'
+            module.stage_local_default(NATIVE, home, custom)
+            self.assertEqual(tomllib.loads(path.read_text())['model'], custom)
+            with patch.object(module, 'CATALOG_DIR', home/'model-catalogs'):
+                self.assertEqual(module.assemble(NATIVE, 'local', home)['models'][-1]['slug'], custom)
+
 
 class OfficialAssemblyTests(unittest.TestCase):
     def setUp(self):
@@ -404,6 +419,30 @@ r=subprocess.run([{real!r},*sys.argv[1:]])
 if fail:sys.exit(72)
 sys.exit(r.returncode)
 ''')
+
+    def test_offline_local_default_and_empty_override_stage_matching_pairs(self):
+        private = self.home.parent/'.config/agent-tools/endpoints.json'
+        private.parent.mkdir(parents=True)
+        factory = json.loads((self.repo/'config/endpoints.example.json').read_text())
+        local = factory['default']['local']
+        self.assertEqual(local['codex']['upstream_model'], '')
+        local['claude']['api_key'] = 'fixture-secret'
+        model = 'hf:owner/saved/model.gguf'
+        local['codex']['upstream_model'] = model
+        self.script('curl', 'raise AssertionError("sync must be offline")')
+        for expected in (model, 'local'):
+            private.write_text(json.dumps(factory))
+            private.chmod(0o600)
+            before = private.read_bytes()
+            done = self.run_sync()
+            self.assertEqual(done.returncode, 0, done.stderr)
+            card = (self.home/'local.config.toml').read_text()
+            catalog = (self.home/'model-catalogs/local.json').read_text()
+            self.assertEqual(tomllib.loads(card)['model'], expected)
+            self.assertEqual(json.loads(catalog)['models'][-1]['slug'], expected)
+            self.assertNotIn('fixture-secret', card + catalog + done.stdout + done.stderr)
+            self.assertEqual(private.read_bytes(), before)
+            factory['override'] = {'local': {'codex': local['codex'] | {'upstream_model': ''}}}
 
     def test_success_repeat_bytes_modes_and_no_service_actions(self):
         business = self.root / 'home/.codex-agent/business'; business.mkdir(parents=True)

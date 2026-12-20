@@ -268,7 +268,7 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 
 受版本控制的真源是 `scripts/agent-tools.zsh`、`scripts/claude-agent-run`、`scripts/codex-agent-run` 和 `scripts/agy-agent-run`，安装副本位于
 `~/.config/zsh` 和 `~/.local/bin`。应修改仓库真源并重新同步，不要直接编辑安装副本。
-`sync-agent-tools.sh` 还会把 URL helper、默认 URL 资源和手动旧版恢复工具 `repair-codex-reasoning-history.py` 安装到 `~/.local/bin`。
+`sync-agent-tools.sh` 还会把 URL helper、Magnitude 模型发现模块 `local_magnitude.py`、默认 URL 资源和手动旧版恢复工具 `repair-codex-reasoning-history.py` 安装到 `~/.local/bin`。
 
 前置要求：
 
@@ -392,7 +392,9 @@ token 不打印，也不写入 prompt。
 
 没有兼容的推理档位时，Claude 使用 `CLAUDE_CODE_EFFORT_LEVEL=auto` 和 `MAX_THINKING_TOKENS=0`，避免发送 effort 和自适应思考参数。若模型声明的兼容档位只有 `none`，或需要覆盖继承的推理设置，Codex 会设置 `model_reasoning_effort="none"`。其他不支持推理的情况则省略该设置。
 
-Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端在 `~/.codex-agent/app-data/local/` 下为不同配置使用独立的应用目录。请使用启动器进行动态选择，直接运行 `codex -p local` 只会读取离线模板。
+Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端在 `~/.codex-agent/app-data/local/` 下为不同配置使用独立的应用目录。迁移用户主目录后，相同配置仍使用原来的历史记录目录。对于私有 HTTPS 端点，元数据检查会沿用 `CURL_CA_BUNDLE`、`SSL_CERT_FILE` 和 `SSL_CERT_DIR`。
+
+**直接运行 Codex。** `codex -p local` 无法在启动时发现模型或动态调整上下文和推理档位。离线同步时，`sync-codex-agent.sh` 将明确配置且安全的 `local.codex.upstream_model` 写入静态模型卡及模型目录。**未同步明确的模型 ID 时，直接运行 `codex -p local` 没有可用目标。** 若 ID 为空、不安全或占用保留名称（包括与原生模型目录冲突），则保留 `local` 占位符。修改静态目标后需重新同步。即使已同步的 ID 过期，启动器、runner 和桌面端仍会发现活跃模型或唯一可用模型。
 
 **部署更新。** 同步会保留私有连接。如需从旧的自定义端点迁移，将 `config/endpoints.example.json` 中完整的 `default.local` 对象复制到私有文件的 `override.local`，保留其他条目。优先级从高到低为私有 `override`、私有 `default`、项目默认值。在更新后的仓库中执行以下命令，再重新打开会话。
 
@@ -402,7 +404,7 @@ Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端�
 source ~/.zshrc
 ```
 
-修改 Codex URL 后需重跑第二个同步脚本，切换模型无需同步。继续使用 llama.cpp 等自定义路径时，请指定 URL 和模型 ID。与上表对应运行时路径不完全匹配的端点保留固定参数和原健康检查逻辑（去除末尾斜杠，Codex 再去除末尾 `/v1`，然后追加 `/health`）。两个运行时均直连服务，不经过 shim。Codex 保留历史线程的 `local_llama` ID，默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
+修改 Codex URL 后需重跑第二个同步脚本，通过启动器、runner 或桌面端切换模型无需同步。继续使用 llama.cpp 等自定义路径时，请指定 URL 和模型 ID。与上表对应运行时路径不完全匹配的端点保留固定参数和原健康检查逻辑（去除末尾斜杠，Codex 再去除末尾 `/v1`，然后追加 `/health`）。两个运行时均直连服务，不经过 shim。Codex 保留历史线程的 `local_llama` ID，默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
 
 ### Runner 结果
 
@@ -866,6 +868,7 @@ config/
   endpoints.example.json
 scripts/
   agent-endpoint.py
+  local_magnitude.py
   validate-skill.py
   agent-tools.zsh
   claude-agent-run
@@ -898,6 +901,7 @@ skills/<skill-name>/agents/openai.yaml
 install.sh
 config/endpoints.example.json
 scripts/agent-endpoint.py
+scripts/local_magnitude.py
 scripts/validate-skill.py
 scripts/agent-tools.zsh
 scripts/claude-agent-run
@@ -950,7 +954,9 @@ python3 -m unittest discover -s tests
 ```
 
 skill 同步脚本会先 validate，再把每个 skill 复制到已存在的本地目标目录（`~/.codex/skills`、`~/.claude/skills`、`~/.gemini/config/skills`）；当检测到本机存在 Antigravity（`~/.gemini/config`、`~/.gemini/antigravity-cli` 或 `PATH` 中的 `agy`）时，若 `~/.gemini/config/skills` 尚不存在会自动创建。在 Antigravity CLI 中可运行 `/skills reload` 或新开会话以加载更新后的 skills。agent-tools 同步脚本以 `600` 权限把
-启动函数安装到 `~/.config/zsh/agent-tools.zsh`，并以 `755` 权限把 runner 安装到 `~/.local/bin`。codex-agent
+启动函数安装到 `~/.config/zsh/agent-tools.zsh`，并以 `755` 权限把 runner 安装到 `~/.local/bin`。`sync-agent-tools.sh` 和 `sync-codex-agent.sh` 分别将 `scripts/local_magnitude.py` 以 `644` 权限作为不可执行模块安装到
+`~/.local/bin` 和 `~/.codex-agent/bin`，与各自的 `agent-endpoint.py` 放在一起。该模块存在时，两个备份脚本都会将其纳入备份。
+若恢复的旧归档缺少该模块，请在使用 Magnitude 前重新运行这两个同步脚本。codex-agent
 同步脚本只更新共享 base `config.toml` 中带标记的 provider 块，把模型卡整文件写入共享 home
 （`~/.codex/<agent-id>.config.toml`），安装 shim 脚本与路由表，并重新生成不入仓库的 `model-catalogs/`。
 这些脚本都不会 push、

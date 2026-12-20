@@ -323,7 +323,11 @@ _codex_agent_app() (
     # Distinct desktop selections must not share a mutable composed home
     # or an Electron instance. Keep legacy custom endpoints in their old home.
     if [[ "$local_options" == *$'\n'model_catalog_json=* ]]; then
-      digest="$(print -r -- "$local_options" | shasum -a 256)" || return 1
+      # Keep the content-addressed catalog basename and every selection
+      # option, so moving HOME does not change the desktop history directory.
+      setopt pipefail
+      digest="$(print -r -- "$local_options" |
+        sed 's|^model_catalog_json=".*/|model_catalog_json="|' | shasum -a 256)" || return 1
       user_data="$user_data/${digest%% *}"
     fi
   fi

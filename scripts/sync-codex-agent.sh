@@ -87,11 +87,13 @@ for src in "$repo_root"/codex-agent/profiles/*/config.toml; do
   fi
 done
 
+# Pass only the effective model ID as data. No inference service is needed.
 # The generator reads staged cards but validates their final installed paths.
 # A catalog failure leaves every installed card and catalog as it was.
-python3 "$repo_root/scripts/patch-codex-model-catalog.py" \
-  --cards-dir "$stage_dir/cards" \
-  --output-dir "$stage_dir/catalogs"
+python3 "$repo_root/scripts/agent-endpoint.py" --provider local --runtime codex --field upstream_model |
+  python3 "$repo_root/scripts/patch-codex-model-catalog.py" --stage-local-default \
+    --cards-dir "$stage_dir/cards" \
+    --output-dir "$stage_dir/catalogs"
 
 # Back up all destinations before the first mutation. Recovery covers only
 # ordinary failures in this conversion block, not crash/concurrent visibility.

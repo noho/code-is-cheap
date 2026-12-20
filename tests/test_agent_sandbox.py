@@ -655,11 +655,11 @@ class CodexCATests(unittest.TestCase):
             self.prepare(env, route='http://example.com/v1')
         self.assertEqual(env, before)
 
-    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None):
+    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, local=False):
         home = self.root/'home'; config = home/'.codex'; config.mkdir(parents=True, exist_ok=True)
         (config/'config.toml').write_text('model = "synthetic-model"\nmodel_provider = "mock"\n[model_providers.mock]\nname = "mock"\nbase_url = "'+route+'"\nrequires_openai_auth = false\n')
         (config/'gpt-6-sol.config.toml').write_text('')
-        provider = subscription or 'gpt-6-sol'
+        provider = 'local' if local else subscription or 'gpt-6-sol'
         if subscription:
             (config/'config.toml').write_text('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\n')
             shutil.copyfile(ROOT/f'codex-agent/profiles/{provider}/config.toml', config/f'{provider}.config.toml')
@@ -676,6 +676,8 @@ class CodexCATests(unittest.TestCase):
         helper = unittest.mock.Mock()
         helper.user_path.return_value = self.root/'absent-endpoints.json'
         helper.connection.return_value = {'base_url':route}
+        if local:
+            helper.magnitude_endpoint = sandbox.connection_helper().magnitude_endpoint
         if subscription:
             helper.connection.side_effect = AssertionError('subscription must not query a gateway key')
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -709,6 +711,19 @@ class CodexCATests(unittest.TestCase):
         if subscription:
             helper.connection.assert_not_called()
         return code, stdout.getvalue(), stderr.getvalue(), execute
+
+    def test_local_check_requires_discovery_helper_only_on_magnitude_path(self):
+        module = ROOT/'scripts/local_magnitude.py'
+        for path, expected in [('/inference/anthropic', 1), ('/custom', 0)]:
+            code, out, err, execute = self.run_main({}, check=True, runtime='claude',
+                local=True, route='http://127.0.0.1:10100'+path, denies=[module])
+            self.assertEqual(code, expected, err)
+            if expected:
+                self.assertIn('required setup input is denied', err)
+                self.assertIn(str(module), err)
+            else:
+                self.assertEqual(out, 'setup_status=ok\n')
+            execute.assert_not_called()
 
     def test_subscription_check_and_launch_classification_and_staging(self):
         for provider, model, effort in GPT_PROFILES:

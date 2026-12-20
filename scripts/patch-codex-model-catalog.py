@@ -373,6 +373,26 @@ def minimax_catalog(native: dict, cards_dir: Path) -> dict:
     return {"models": [minimax_session_entry(), guardian_entry(native, "minimax")]}
 
 
+def stage_local_default(native: dict, cards_dir: Path, model: str) -> None:
+    """Give bare -p local a static target without changing the source card."""
+    if not model:
+        return
+    if (len(model) > 512 or not model.isprintable()
+            or any(entry_key(entry) == model for entry in native["models"])):
+        print("warning: unsafe or reserved local ID. Bare codex -p local has no target. "
+              "Use local_codex instead.", file=sys.stderr)
+        return
+    path = cards_dir / "local.config.toml"
+    text = path.read_text()
+    placeholder = 'model = "local"'
+    if text.count(placeholder) != 1:
+        raise ValueError("local: expected one static model placeholder")
+    text = text.replace(placeholder, "model = " + json.dumps(model, ensure_ascii=False))
+    if tomllib.loads(text)["model"] != model:
+        raise ValueError("local: static model did not round-trip")
+    path.write_text(text)
+
+
 def assemble(native: dict, profile: str, cards_dir: Path) -> dict:
     if profile == "hy":
         return hy_catalog(native, cards_dir)
@@ -392,6 +412,7 @@ def assemble(native: dict, profile: str, cards_dir: Path) -> dict:
         raise ValueError("local: cannot assemble direct session donor")
     # Legacy local connections use max. Magnitude launches specialize this
     # final entry from their own server metadata.
+    entry["description"] = "Local model template v1"
     entry["default_reasoning_level"] = "max"
     entry["supported_reasoning_levels"] = [dict(effort="max", description="Maximum reasoning")]
     generated["models"].append(entry)
@@ -454,12 +475,22 @@ def main() -> int:
     ap.add_argument("--source", metavar="FILE", help="use a pre-rendered catalog instead of running codex")
     ap.add_argument("--profiles", default=",".join(DEFAULT_PROFILES), help="comma-separated profile names")
     ap.add_argument("--cards-dir", type=Path, default=SHARED_HOME, help="read installed profile cards here")
+    ap.add_argument("--stage-local-default", action="store_true",
+                    help="sync only: read the offline local model ID from stdin")
     ap.add_argument("--output-dir", type=Path, default=CATALOG_DIR, help="write generated catalogs here")
     args = ap.parse_args()
 
     profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
+    if args.stage_local_default:
+        if (args.dry_run or args.cards_dir.resolve() == SHARED_HOME.resolve()
+                or "local" not in profiles):
+            ap.error("--stage-local-default requires staged cards and the local profile")
+        # Read one character past the ID limit plus its line terminator.
+        local_model = sys.stdin.read(514).removesuffix("\n")
     try:
         catalog = load_source(args.source)
+        if args.stage_local_default:
+            stage_local_default(catalog, args.cards_dir, local_model)
     except (OSError, ValueError) as exc:
         warn(f"independent native source: {exc}")
         return 1

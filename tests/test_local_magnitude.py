@@ -213,6 +213,29 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
             self.assertNotEqual(done.returncode, 0)
             self.assertFalse(self.capture.exists())
 
+    def test_only_curl_gets_explicit_trust_roots(self):
+        roots = dict(CURL_CA_BUNDLE='/fixture/ca bundle', SSL_CERT_FILE='/fixture/cert.pem',
+                     SSL_CERT_DIR='/fixture/certs')
+        self.env.update(roots, ANTHROPIC_AUTH_TOKEN='fixture-token', EXTRA_SECRET='fixture-secret')
+        curl = self.bins/'curl'
+        curl.write_text(curl.read_text().replace(" assert '--write-out'", f"""
+ assert all(os.environ.get(k)==v for k,v in {roots!r}.items())
+ assert 'ANTHROPIC_AUTH_TOKEN' not in os.environ and 'EXTRA_SECRET' not in os.environ
+ assert '--write-out'"""))
+        self.cli.write_text(self.cli.read_text() + f"""
+assert not set({roots!r}).intersection(os.environ)
+assert 'EXTRA_SECRET' not in os.environ
+""")
+        self.assertEqual(self.launch()['model'], MODEL)
+
+    def test_initializing_inventory_prevents_launch(self):
+        inventory = json.loads(self.inventory.read_text())
+        self.inventory.write_text(json.dumps(inventory | {'initializing': True}))
+        done = self.run_shell('local_codex ping')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('initializing', done.stderr)
+        self.assertFalse(self.capture.exists())
+
     def test_desktop_launcher_composes_defaults_without_opening_app(self):
         # Redirect only OS app discovery/open in the fixture copy. Everything
         # from endpoint lookup through real desktop config composition executes.
@@ -247,6 +270,21 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
         self.assertEqual(changed['model_reasoning_effort'], 'none')
         self.assertEqual(changed['model_auto_compact_token_limit'], 57344)
         self.assertEqual(tomllib.loads(first.read_text()), composed)
+
+        # Recreate the same effective selection at a different HOME path.
+        moved = self.home/'relocated home'
+        stage_cards(moved/'.codex')
+        shutil.copy2(self.home/'.codex/config.toml', moved/'.codex')
+        shutil.copytree(self.source.parent, moved/'.codex/model-catalogs')
+        shutil.copytree(self.home/'.magnitude', moved/'.magnitude')
+        for path in (self.metadata, self.inventory):
+            shutil.copy2(path, moved)
+        self.env['HOME'] = str(moved)
+        done = self.run_shell('local_codex_app "$2"', str(moved))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        relocated, = (moved/'.codex-agent/app-data/local').glob('*/home/config.toml')
+        self.assertEqual(relocated.relative_to(moved), second.relative_to(self.home))
+        self.assertTrue(Path(tomllib.loads(relocated.read_text())['model_catalog_json']).is_relative_to(moved))
 
     def launch(self, command='local_codex exec ping'):
         self.capture.unlink(missing_ok=True)
@@ -297,6 +335,26 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
         self.serve([metadata(), other], [installing, installed(OTHER)])
         self.assertEqual(self.launch()['model'], OTHER)
         self.assertEqual(before, path.read_bytes())
+
+    def test_static_id_is_only_a_template_for_discovery_and_old_pairs_are_rejected(self):
+        catalog.stage_local_default(NATIVE, self.home/'.codex', OTHER)
+        self.stage_catalog(NATIVE)
+        value = FACTORY['default']['local']['codex'] | {'upstream_model': OTHER}
+        private_doc(self.home, {'default': {'local': {'codex': value}}})
+        before = self.source.read_bytes()
+        self.assertEqual(self.launch()['model'], MODEL)
+        self.serve([metadata(OTHER), metadata()], [installed(OTHER), installed(MODEL, 'Ready')])
+        self.assertEqual(self.launch()['model'], MODEL)
+        self.assertEqual(before, self.source.read_bytes())
+        for change in ({'slug': MODEL}, {'description': 'Third-party model profile'}):
+            doc = json.loads(before)
+            doc['models'][-1].update(change)
+            self.source.write_text(json.dumps(doc))
+            self.capture.unlink(missing_ok=True)
+            done = self.run_shell('local_codex ping')
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn('sync-codex-agent.sh', done.stderr)
+            self.assertFalse(self.capture.exists())
 
     def test_residency_across_acquisition_states_requires_exact_api_id(self):
         for acquisition in ('UpdateAvailable', 'Updating', 'UpdateFailed', 'OptimizationPending',
@@ -493,7 +551,10 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
     def test_native_profile_uses_launch_catalog(self):
         # debug models does not accept -p. A local mcp list reads the real
         # layered config without starting a session or calling the model.
-        self.stage_catalog(catalog.run_codex_debug_models())
+        native = catalog.run_codex_debug_models()
+        catalog.stage_local_default(native, self.home/'.codex', OTHER)
+        self.stage_catalog(native)
+        self.assertEqual(catalog.native_models(self.source)['models'][-1]['slug'], OTHER)
         self.inherit_codex_effort()
         self.serve([metadata(efforts=[])], [installed(MODEL)])
         card = self.launch('local_codex mcp list')

@@ -292,7 +292,7 @@ If `install.sh` completed successfully, skip the manual deployment steps in this
 The versioned sources are `scripts/agent-tools.zsh`, `scripts/claude-agent-run`, `scripts/codex-agent-run`, and `scripts/agy-agent-run`. Their
 installed copies live under `~/.config/zsh` and `~/.local/bin`; edit the repository sources and sync them rather than
 editing installed copies.
-`sync-agent-tools.sh` also installs the URL helper, default URL resources and the manual legacy recovery tool `repair-codex-reasoning-history.py` to `~/.local/bin`.
+`sync-agent-tools.sh` also installs the URL helper, the Magnitude discovery module `local_magnitude.py`, default URL resources and the manual legacy recovery tool `repair-codex-reasoning-history.py` to `~/.local/bin`.
 
 Prerequisites:
 
@@ -415,7 +415,9 @@ Each invocation of `local_claude`, `local_codex`, `local_codex_app`, `claude-age
 
 Without a compatible reasoning level, Claude uses `CLAUDE_CODE_EFFORT_LEVEL=auto` and `MAX_THINKING_TOKENS=0` to suppress effort and adaptive thinking. Codex sets `model_reasoning_effort="none"` when `none` is the only compatible advertised level or when it must clear an inherited effort. Otherwise it omits the unsupported setting.
 
-Codex builds a catalog for the selected ID and metadata from the synced template. Desktop selections use separate app homes under `~/.codex-agent/app-data/local/`. Use the launchers for discovery. Bare `codex -p local` reads the offline template.
+Codex builds a catalog for the selected ID and metadata from the synced template. Desktop selections use separate app homes under `~/.codex-agent/app-data/local/`. Moving the home directory keeps the same selection’s history directory. For private HTTPS endpoints, the metadata check honors `CURL_CA_BUNDLE`, `SSL_CERT_FILE` and `SSL_CERT_DIR`.
+
+**Bare Codex.** `codex -p local` cannot discover models or adjust context and effort at launch. During offline sync, `sync-codex-agent.sh` copies a safe, explicit `local.codex.upstream_model` into the static card and catalog. **Without a synced explicit ID, bare Codex has no usable target.** An empty, unsafe or reserved ID (including a native catalog collision) leaves the `local` placeholder in place. Re-sync to change this static target. The launchers, runners and desktop continue to discover the active or only model even when the synced ID is stale.
 
 **Rollout.** Sync preserves private connections. To migrate an old custom endpoint, copy the full `default.local` object from `config/endpoints.example.json` into private `override.local`, keeping other entries. Private overrides take precedence over private defaults, then project defaults. From the updated checkout run the following commands and reopen sessions.
 
@@ -425,7 +427,7 @@ Codex builds a catalog for the selected ID and metadata from the synced template
 source ~/.zshrc
 ```
 
-Run the second sync again after changing the Codex URL. Model switches require no sync. To keep a custom llama.cpp or other legacy path, specify its URL and model ID. Paths outside the exact runtime paths above retain fixed settings and the existing health check (trim trailing slashes, strip a terminal Codex `/v1`, append `/health`). Both runtimes connect directly without the shim. Codex keeps `local_llama` for saved threads and defaults to `danger-full-access`. For read-only runs pass `--sandbox read-only` to the Codex runner.
+Run the second sync again after changing the Codex URL. Switching models through the launchers, runners or desktop requires no sync. To keep a custom llama.cpp or other legacy path, specify its URL and model ID. Paths outside the exact runtime paths above retain fixed settings and the existing health check (trim trailing slashes, strip a terminal Codex `/v1`, append `/health`). Both runtimes connect directly without the shim. Codex keeps `local_llama` for saved threads and defaults to `danger-full-access`. For read-only runs pass `--sandbox read-only` to the Codex runner.
 
 ### Runner results
 
@@ -927,6 +929,7 @@ config/
   endpoints.example.json
 scripts/
   agent-endpoint.py
+  local_magnitude.py
   validate-skill.py
   agent-tools.zsh
   claude-agent-run
@@ -959,6 +962,7 @@ skills/<skill-name>/agents/openai.yaml
 install.sh
 config/endpoints.example.json
 scripts/agent-endpoint.py
+scripts/local_magnitude.py
 scripts/validate-skill.py
 scripts/agent-tools.zsh
 scripts/claude-agent-run
@@ -1012,6 +1016,9 @@ Sync the Codex agent profiles, shim scripts and routes:
 
 The skill sync validates first, then copies every skill directory to existing local targets (`~/.codex/skills`, `~/.claude/skills`, and `~/.gemini/config/skills`); when Antigravity is detected (`~/.gemini/config`, `~/.gemini/antigravity-cli`, or `agy` on `PATH`), `~/.gemini/config/skills` is created automatically if missing. In Antigravity CLI, run `/skills reload` or open a new conversation to reload updated skills. The agent-tools sync installs
 the launcher to `~/.config/zsh/agent-tools.zsh` with mode `600` and the runners to `~/.local/bin` with mode `755`.
+`sync-agent-tools.sh` and `sync-codex-agent.sh` install `scripts/local_magnitude.py` alongside their respective
+`agent-endpoint.py` copies in `~/.local/bin` and `~/.codex-agent/bin` as a non-executable module (mode `644`).
+Both backup scripts include the module when present. After restoring an older archive without it, run both sync scripts before using Magnitude.
 The codex-agent sync updates only the marked provider block in the shared base `config.toml`, writes each model card
 wholesale into the shared home (`~/.codex/<agent-id>.config.toml`), installs the shim scripts and routes, and regenerates
 the untracked `model-catalogs/`. None of these scripts push, publish, create PRs, or modify remote
