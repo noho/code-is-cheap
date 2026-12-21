@@ -728,7 +728,9 @@ class CodexCATests(unittest.TestCase):
 
     def test_stopped_magnitude_requires_manual_start_before_sandbox(self):
         route = 'http://127.0.0.1:10100/inference/anthropic'
-        with unittest.mock.patch.object(sandbox.socket, 'create_connection',
+        # Match the installed agent-sandbox script's sibling import path.
+        with unittest.mock.patch.object(sys, 'path', [str(ROOT/'scripts'), *sys.path]), \
+             unittest.mock.patch.object(sandbox.socket, 'create_connection',
                                        side_effect=ConnectionRefusedError) as connect:
             code, out, err, execute = self.run_main({}, check=True, runtime='claude',
                                                    local=True, route=route)

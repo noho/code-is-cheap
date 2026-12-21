@@ -70,6 +70,15 @@ def fixture_connection(address, timeout):
         raise ConnectionRefusedError
     return open(os.devnull)
 socket.create_connection = fixture_connection
+real_probe = run_probe
+def fixture_probe(command, **kwargs):
+    if command[0] == "/bin/ps":
+        assert command[1:] == ["-p", command[2], "-o", "lstart="] and command[2].isdigit()
+        if (Path.home()/'no-ps').exists():
+            raise PermissionError
+        return 0, b"Mon Dec 21 09:00:00 2026"
+    return real_probe(command, **kwargs)
+run_probe = fixture_probe
 """)
         stage_cards(self.home / '.codex')
         (self.home / '.codex/config.toml').write_text(
@@ -101,6 +110,7 @@ else:
  if response.exists():
   print(response.read_text(),end='')
   if (home/'initializing').exists(): response.unlink()
+  if (home/'disappear').exists(): (home/'absent').touch()
  else:
   print('{"service":"magnitude-acn","state":{"_tag":"Ready"}}200',end='')
 """)
@@ -168,9 +178,9 @@ if sys.argv[1:] == ['serve']:
                fds=[fd for fd in range(3,256) if opened(fd)],
                streams=[os.path.samestat(os.fstat(i),os.stat(os.devnull)) for i in range(3)])
  with (home/'starts').open('a') as log: print(json.dumps(snapshot),file=log)
- if (home/'fail').exists(): sys.exit(23)
  deadline=time.monotonic()+10
  while (home/'hold').exists() and time.monotonic()<deadline: time.sleep(0.02)
+ if (home/'fail').exists(): sys.exit(23)
  (home/'absent').unlink(missing_ok=True)
  while not (home/'finish').exists() and time.monotonic()<deadline: time.sleep(0.02)
  (home/'finished').touch()
@@ -192,17 +202,7 @@ else:
                 self.fail('timed out waiting for fake Magnitude')
             time.sleep(0.02)
 
-    def test_cold_start_concurrent_runners_detach_and_reuse(self):
-        self.cold_service()
-        assessing = serving(MODEL, 'Assessing')
-        assessed = serving(MODEL, 'Assessed')
-        self.discovery_sequence([
-            dict(cli=dict(initializing=True, models=[]), api=dict(data=[])),
-            dict(cli=dict(initializing=False, models=[assessing]), api=dict(data=[])),
-            dict(cli=dict(initializing=False, models=[assessing]), api=dict(data=[])),
-            dict(cli=dict(initializing=False, models=[assessed]), api=dict(data=[])),
-            dict(cli=dict(initializing=False, models=[assessed]), api=dict(data=[metadata()])),
-        ])
+    def hold_until_contention(self):
         with self.module.open('a') as module:
             module.write("""
 real_flock = fcntl.flock
@@ -215,6 +215,19 @@ def observe_flock(fd, mode):
 fcntl.flock = observe_flock
 """)
         (self.home/'hold').touch()
+
+    def test_cold_start_concurrent_runners_detach_and_reuse(self):
+        self.cold_service()
+        self.hold_until_contention()
+        assessing = serving(MODEL, 'Assessing')
+        assessed = serving(MODEL, 'Assessed')
+        self.discovery_sequence([
+            dict(cli=dict(initializing=True, models=[]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessing]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessing]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessed]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessed]), api=dict(data=[metadata()])),
+        ])
         config = self.home/'.magnitude/config.json'
         before = json.dumps(dict(modelIdleTimeoutMinutes=15, onboarding='complete',
             models=dict(locations=[], paths={}, added=[], hidden=[], drafters={}), theme='system'))
@@ -257,6 +270,65 @@ fcntl.flock = observe_flock
         self.assertFalse(set(self.env).intersection(start['env']) - {'HOME', 'PATH'})
         self.assertEqual(config.read_text(), before)
 
+    def test_contender_notices_failed_start_without_relaunch(self):
+        self.cold_service()
+        self.hold_until_contention()
+        (self.home/'fail').touch()
+        with ThreadPoolExecutor(2) as pool:
+            leader = pool.submit(self.run_shell, 'local_codex ping')
+            try:
+                self.wait_for(self.starts.exists)
+                peer = pool.submit(self.run_shell, 'local_claude ping')
+                self.wait_for(lambda: (self.home/'contended').exists())
+            finally:
+                (self.home/'hold').unlink(missing_ok=True)
+            first, second = leader.result(timeout=4), peer.result(timeout=4)
+        self.assertNotEqual(first.returncode, 0)
+        self.assertIn('status 23', first.stderr)
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn('startup failed', second.stderr)
+        self.assertNotIn('Timed out', second.stderr)
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+        self.assertFalse(self.capture.exists())
+
+    def test_initializing_service_disappears_without_relaunch(self):
+        self.cold_service()
+        (self.home/'absent').unlink()
+        (self.home/'disappear').touch()
+        (self.home/'response').write_text('{"service":"magnitude-acn","state":{"_tag":"Starting"}}200')
+        result = self.run_shell('local_claude ping')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('service stopped', result.stderr)
+        self.assertEqual(len(self.health.read_text().splitlines()), 2)
+        self.assertFalse(self.starts.exists())
+
+    def test_reused_session_leader_does_not_suppress_start(self):
+        self.cold_service()
+        lock = self.home/'.magnitude/.agent-tools-serve.lock'
+        lock.write_text('1234:Mon Dec 21 08:59:59 2026')
+        with self.module.open('a') as module:
+            module.write('\nos.getsid = lambda pid: pid\n')
+        self.check_card(self.launch())
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+        self.assertEqual(lock.read_bytes(), b'')
+
+    def test_unverifiable_start_record_expires(self):
+        self.cold_service()
+        (self.home/'no-ps').touch()
+        lock = self.home/'.magnitude/.agent-tools-serve.lock'
+        lock.write_text('1234:Mon Dec 21 09:00:00 2026')
+        timestamp = lock.stat().st_mtime_ns
+        with self.module.open('a') as module:
+            module.write('\nos.getsid = lambda pid: pid\nSTART_TIMEOUT = 1\n')
+        result = self.run_shell('local_claude ping')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Timed out', result.stderr)
+        self.assertFalse(self.starts.exists())
+        self.assertEqual(lock.stat().st_mtime_ns, timestamp)
+        os.utime(lock, (1, 1))
+        self.check_card(self.launch())
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+
     def test_retry_after_timeout_waits_for_same_foreground_process(self):
         self.cold_service()
         (self.home/'hold').touch()
@@ -268,6 +340,8 @@ fcntl.flock = observe_flock
             self.assertIn('Timed out', result.stderr)
         self.assertFalse(self.capture.exists())
         self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+        record = (self.home/'.magnitude/.agent-tools-serve.lock').read_text()
+        self.assertRegex(record, r'^\d+:Mon Dec 21 09:00:00 2026$')
         (self.home/'hold').unlink()
         self.wait_for(lambda: not (self.home/'absent').exists())
         self.assertEqual(self.launch()['model'], MODEL)
@@ -301,6 +375,31 @@ fcntl.flock = observe_flock
         self.assertIn('sync-codex-agent.sh', result.stderr)
         self.assertFalse(self.health.exists())
         self.assertFalse(self.starts.exists())
+
+    def test_startup_gate_socket_and_discovery_share_one_origin(self):
+        self.cold_service()
+        # Change only the staged origin and the fixture's expected socket.
+        origin = 'http://127.0.0.2:10101'
+        self.module.write_text(self.module.read_text()
+            .replace('ORIGIN = "http://127.0.0.1:10100"', f'ORIGIN = "{origin}"')
+            .replace('assert address == ("127.0.0.1", 10100)', 'assert address == ("127.0.0.2", 10101)'))
+        value = FACTORY['default']['local']['claude'] | dict(base_url=origin+'/inference/anthropic')
+        private_doc(self.home, {'default': {'local': {'claude': value}}})
+        self.serve([metadata(OTHER), metadata()], [installed(OTHER), installed(MODEL, 'Ready')])
+        self.assertEqual(self.launch('local_claude ping')['ANTHROPIC_MODEL'], MODEL)
+        self.assertEqual(set(self.health.read_text().splitlines()), {origin+'/health'})
+        self.assertEqual((self.home/'requested').read_text(), origin+'/inference/v1/models')
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+
+    def test_offline_checks_and_legacy_launch_do_not_import_magnitude(self):
+        self.module.unlink()
+        result = subprocess.run([sys.executable, str(self.bins/'agent-endpoint.py'), '--check',
+                                 '--provider', 'local', '--runtime', 'codex'],
+                                env=self.env, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        value = FACTORY['default']['local']['claude'] | dict(base_url='http://localhost:8080', upstream_model=OTHER)
+        private_doc(self.home, {'default': {'local': {'claude': value}}})
+        self.assertEqual(self.launch('local_claude ping')['ANTHROPIC_MODEL'], OTHER)
 
     def test_occupied_port_and_timeout_do_not_launch(self):
         self.cold_service()

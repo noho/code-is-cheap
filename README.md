@@ -394,32 +394,32 @@ are created. The token is never printed or embedded in the prompt.
 
 ### Local model setup
 
-Install Magnitude separately and install a model. No new key is needed. With the built-in URLs below, launch `local_claude`, `local_codex`, `local_codex_app`, `claude-agent-run --provider local` or `codex-agent-run --provider local` as usual: if the service is absent, the launcher starts it on demand, waits for readiness, then performs the model selection below. A ready service, including one started by Magnitude Desktop, is reused. A service already initializing is given a bounded wait; concurrent clients avoid duplicate launches.
+Install Magnitude and a model separately. No new key is needed. Run `local_claude`, `local_codex`, `local_codex_app`, `claude-agent-run --provider local` or `codex-agent-run --provider local` as usual. With the built-in URLs below, launchers reuse an existing service (including Magnitude Desktop) or start it on demand, then select a model dynamically. Concurrent clients avoid duplicate launches.
 
-Cold service startup can take time. Once the service is ready, the first inference may also take longer while the selected model loads; service readiness does not mean the model is already resident. With several unloaded models, set the idle default described below before launching.
+Service readiness and model discovery share a 30-second limit, including when a service is already initializing. Magnitude may report `Ready` before models appear in discovery. Loading the selected model is a separate step and may delay the first inference. With several unloaded models, set the idle default described below before launching.
 
 | Runtime | Default base URL | `api_key` |
 | --- | --- | --- |
 | Codex Responses | `http://127.0.0.1:10100/inference/v1` | Empty string `""` |
 | Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | Placeholder `local` |
 
-**Startup scope.** Automatic startup is limited to the exact built-in `http://127.0.0.1:10100/inference/v1` (Codex) and `http://127.0.0.1:10100/inference/anthropic` (Claude) URLs. Custom endpoints, including other hosts, paths or ports, must already be running. Installation, sync, preflight/check-only commands, cloud providers and bare `codex -p local` never start Magnitude. Installation and sync work with the service stopped and never load a model or change its context. Automatic startup does not install Magnitude, register boot-time startup or add an always-on daemon, and does not change global configuration.
+**Startup scope.** Automatic startup requires an exact match to a built-in URL in the table and Magnitude’s default loopback network settings. Custom endpoints need a manually started service. Installation, sync, preflight/check-only commands, cloud providers and bare `codex -p local` never start Magnitude. Installation and sync work offline without loading models or changing context.
 
-Startup uses only `~/.magnitude/bin/magnitude serve`, safely detached from the client. Magnitude 0.3.45 runs this command in the foreground when invoked manually. Automatic startup does not pass agent credentials, pipes, extra file descriptors or the workspace working directory to the service, or broaden its configuration/network exposure. Keep the trusted CLI executable at that fixed path. A missing CLI, failed startup, readiness timeout or occupied/unrelated port stops the launch with a diagnostic; the launcher does not kill or replace user processes. There is no forced shutdown when a client exits.
+Keep a trusted, executable CLI at `~/.magnitude/bin/magnitude`. Automatic startup detaches the service from the client, leaves configuration unchanged and adds no boot-time service. Startup or discovery failures stop the launch with a diagnostic. Launchers leave existing processes alone, and the service keeps running after a client exits.
 
-**Sandboxed use.** `agent-sandbox --deny-list` retains its loopback check before launching a runner and does not start Magnitude outside the sandbox. If that check requires an already running service, start Magnitude manually in an authorized terminal, then retry; automatic startup does not bypass sandbox restrictions. For manual startup (also useful for custom configurations), run:
+**Manual and sandboxed use.** For custom configurations or when the sandbox requires a running service, start Magnitude in an authorized terminal with the following command. It runs in the foreground. `agent-sandbox --deny-list` keeps its loopback check and network restrictions and never starts Magnitude outside the sandbox.
 
 ```bash
 ~/.magnitude/bin/magnitude serve
 ```
 
-Each Magnitude local launch checks `/health` and reads `/inference/v1/models` on the configured origin. For automatic startup, readiness requires Magnitude health with HTTP 200, `"service":"magnitude-acn"` and `"state":{"_tag":"Ready"}`. On the default server it also runs `~/.magnitude/bin/magnitude models list --json` to check installation and residency. Keep that executable available at this path. Other origins use their own model list alone.
+Each Magnitude local launch checks health and reads the configured service’s model list. The default server’s CLI also supplies installation and residency data for dynamic selection.
 
 1. A single active model (`Ready`, `Requested` or `Loading`) wins. During `Stopping`, wait and retry. Failed loads, incomplete installations and removals are excluded. An existing version can remain eligible during an update if the API advertises its exact ID.
 2. When idle (`Stopped` or `Unloaded`), the only servable model wins, even if a saved default is stale.
 3. With several idle models, set the runtime’s `upstream_model` to an exact advertised ID in `~/.config/agent-tools/endpoints.json` (mode `600`). Fresh defaults use `""`. Existing IDs remain idle tie-breakers. Missing service data, multiple active models or an unresolved choice stop the launch.
 
-**Idle unloading.** To choose an idle model unload interval yourself, set `modelIdleTimeoutMinutes` in `~/.magnitude/config.json`; the default is 60 minutes and file changes apply on the next service start. Magnitude Desktop’s **Settings → General → Unload idle models** setting takes effect immediately. These launchers do not change either setting or restart a running service to apply it.
+**Idle unloading.** Models unload after 60 idle minutes by default, while the service keeps running. To choose another interval, such as 15 minutes, use **Settings → General → Unload idle models** in the browser or app for an immediate change. Setting `modelIdleTimeoutMinutes` in `~/.magnitude/config.json` applies on the next service start. Launchers leave these settings unchanged.
 
 **Switching.** Load the desired model in Magnitude or change the idle default, then launch again. Existing sessions retain their settings. The launchers use the reported `context_length`, compact at 7/8 within native limits (256K → 224K), and request the highest advertised compatible effort up to `max`. Output limits remain with the client.
 

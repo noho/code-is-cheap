@@ -371,32 +371,32 @@ token 不打印，也不写入 prompt。
 
 ### 本地模型设置
 
-请单独安装 Magnitude 和模型，无需新增密钥。使用下表内置 URL 时，照常调用 `local_claude`、`local_codex`、`local_codex_app`、`claude-agent-run --provider local` 或 `codex-agent-run --provider local`：若服务未运行，启动器会按需启动服务，等待就绪后再按下述规则选择模型。已就绪的服务（包括 Magnitude Desktop 启动的服务）会直接复用。正在初始化的服务有有界等待时间；多个客户端同时调用时会避免重复启动。
+请单独安装 Magnitude 和模型，无需新增密钥。照常调用 `local_claude`、`local_codex`、`local_codex_app`、`claude-agent-run --provider local` 或 `codex-agent-run --provider local`。使用下表内置 URL 时，启动器会复用现有服务（包括 Magnitude Desktop 启动的服务）或按需启动，再动态选择模型。多个客户端同时调用时会避免重复启动。
 
-服务冷启动可能需要一些时间。服务就绪后，首次推理也可能因加载所选模型而较慢；服务就绪并不代表模型已驻留内存。若有多个未加载模型，请先按下述方式设置空闲时的默认模型再调用启动器。
+服务就绪与模型发现共用 30 秒等待上限，已在初始化的服务也受此限制。服务可能先报告 `Ready`，模型稍后才出现在列表中。所选模型的加载是独立步骤，可能延长首次推理的等待时间。若有多个未加载模型，请先按下述方式设置空闲时的默认模型再调用启动器。
 
 | 运行时 | 默认基础 URL | `api_key` |
 | --- | --- | --- |
 | Codex Responses | `http://127.0.0.1:10100/inference/v1` | 空字符串 `""` |
 | Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | 占位值 `local` |
 
-**启动范围。** 仅当 URL 完全匹配内置的 `http://127.0.0.1:10100/inference/v1`（Codex）或 `http://127.0.0.1:10100/inference/anthropic`（Claude）时，才会自动启动。自定义端点（包括其他主机、路径或端口）需要自行启动服务。安装、同步、preflight/仅检查命令、云端 provider 和直接运行 `codex -p local` 均不会启动 Magnitude。安装和同步可在服务停止时执行，不会加载模型或修改上下文。自动启动不会安装 Magnitude、注册开机启动或新增常驻守护进程，也不会修改全局配置。
+**启动范围。** 自动启动要求 URL 与表中的内置值完全一致，并保留 Magnitude 默认的回环网络设置。自定义端点需手动启动服务。安装、同步、preflight/仅检查命令、云端 provider 和直接运行 `codex -p local` 均不会启动 Magnitude。安装和同步可离线执行，不会加载模型或修改上下文。
 
-自动启动仅使用 `~/.magnitude/bin/magnitude serve`，并与客户端安全分离。Magnitude 0.3.45 中，手动执行此命令会在前台运行。自动启动不会向服务传递 Agent 凭据、管道、额外文件描述符或工作区当前目录，也不会扩大其配置或网络暴露范围。请确保该固定路径下是可信且可执行的 CLI。CLI 缺失、启动失败、等待就绪超时或端口被无关服务占用时，启动器会给出诊断并退出，不会终止或替换用户进程。客户端退出时也不会强制关闭服务。
+请确保 `~/.magnitude/bin/magnitude` 是可信且可执行的 CLI。自动启动会将服务与客户端分离，保留现有配置，不添加开机启动服务。启动或模型发现失败时，启动器会给出诊断并退出。启动器不会终止现有进程，客户端退出后服务继续运行。
 
-**沙箱使用。** `agent-sandbox --deny-list` 保留 runner 启动前的回环连接检查，不会在沙箱外启动 Magnitude。若该检查要求服务已运行，请先在获准的终端中手动启动 Magnitude，再重试；自动启动不会绕过沙箱限制。手动启动（也适用于自定义配置）的命令为：
+**手动启动与沙箱使用。** 使用自定义配置，或沙箱要求服务已运行时，请先在获准的终端中执行以下命令。命令会在前台运行。`agent-sandbox --deny-list` 保留回环连接检查和网络限制，不会在沙箱外启动 Magnitude。
 
 ```bash
 ~/.magnitude/bin/magnitude serve
 ```
 
-每次通过上述本地入口使用 Magnitude，都会检查同源的 `/health` 并读取 `/inference/v1/models`。自动启动的就绪判定要求 Magnitude 健康接口返回 HTTP 200、`"service":"magnitude-acn"` 和 `"state":{"_tag":"Ready"}`。默认服务还会通过 `~/.magnitude/bin/magnitude models list --json` 检查安装和加载状态，请确保该路径下的程序可执行。其他源只使用各自服务返回的模型列表。
+每次通过上述本地入口使用 Magnitude，都会检查服务健康状态并读取模型列表。默认服务的 CLI 还会提供安装和加载状态，用于动态选择模型。
 
 1. 优先选择唯一活跃的模型（`Ready`、`Requested` 或 `Loading`）。遇到 `Stopping` 时请等待停止后重试。排除加载失败、尚未安装完成或正在移除的模型。更新期间，若 API 仍列出原版本的完整 ID，该版本仍可参与选择。
 2. 空闲时（`Stopped` 或 `Unloaded`）若只有一个可用模型，即使已保存的默认 ID 过期，也会选用该模型。
 3. 空闲时若有多个可用模型，请在 `~/.config/agent-tools/endpoints.json`（权限 `600`）中将对应运行时的 `upstream_model` 设为列表中的完整 ID。新安装默认为 `""`，原有 ID 仅在此时用于选择。服务数据缺失、多个模型同时活跃或无法确定唯一模型时，启动器报错退出。
 
-**空闲卸载。** 如需自行设置模型空闲卸载时间，可修改 `~/.magnitude/config.json` 中的 `modelIdleTimeoutMinutes`；默认值为 60 分钟，文件修改在下次服务启动时生效。Magnitude Desktop 的 **Settings → General → Unload idle models** 设置会立即生效。这些启动器不会修改上述设置，也不会为应用设置而重启已运行的服务。
+**空闲卸载。** 模型默认在空闲 60 分钟后卸载，服务继续运行。如需改为其他间隔，例如 15 分钟，可在浏览器或应用的 **Settings → General → Unload idle models** 中设置，立即生效。修改 `~/.magnitude/config.json` 中的 `modelIdleTimeoutMinutes` 则在下次服务启动时生效。启动器不会修改这些设置。
 
 **切换模型。** 在 Magnitude 中加载目标模型，或修改空闲时的默认 ID，然后再次调用启动器。已有会话沿用原设置。启动器读取 `context_length`，在原生上限内按 7/8 设置自动压缩阈值（256K → 224K），优先选择 `max`，其次选择支持的最高兼容档位。输出上限交由客户端决定。
 

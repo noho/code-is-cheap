@@ -60,7 +60,14 @@ def magnitude_endpoint(value, runtime):
 
 
 def builtin_magnitude(url, runtime):
-    return url == "http://127.0.0.1:10100" + MAGNITUDE_PATHS[runtime]
+    # Keep offline validation and legacy local routes independent of discovery.
+    if urlsplit(url).path != MAGNITUDE_PATHS[runtime]:
+        return False
+    try:
+        from local_magnitude import ORIGIN
+    except ImportError:
+        raise NativeExecError("Missing Magnitude helper. Run ./scripts/sync-agent-tools.sh.") from None
+    return url == ORIGIN + MAGNITUDE_PATHS[runtime]
 
 
 def validate_document(doc, known=None):

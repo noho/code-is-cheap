@@ -39,7 +39,9 @@ ACQUISITIONS_WITH_RESIDENCY = {
 }
 RESYNC = "Check the local Codex card, catalog and URL. Run ./scripts/sync-codex-agent.sh."
 ORIGIN = "http://127.0.0.1:10100"
+LISTENER = urlsplit(ORIGIN)
 START_TIMEOUT = 30
+UNVERIFIED_GRACE = 60
 MANUAL = "Start Magnitude manually with ~/.magnitude/bin/magnitude serve."
 
 
@@ -147,7 +149,7 @@ def health(read_json, deadline):
     except OSError:
         raise LocalError("Cannot run curl to check Magnitude /health.") from None
     except (ValueError, RecursionError):
-        raise LocalError("Port 10100 is occupied or returned invalid Magnitude /health. "
+        raise LocalError(f"Port {LISTENER.port} is occupied or returned invalid Magnitude /health. "
                          "Check the listener and Magnitude state.") from None
 
 
@@ -155,7 +157,7 @@ def refused(timeout):
     # curl exit 7 also covers permission failures. Only ECONNREFUSED permits
     # startup. Recheck directly under the lock, outside agent-sandbox only.
     try:
-        with socket.create_connection(("127.0.0.1", 10100), timeout=timeout):
+        with socket.create_connection((LISTENER.hostname, LISTENER.port), timeout=timeout):
             return False
     except ConnectionRefusedError:
         return True
@@ -190,10 +192,10 @@ def check_config(path, read_json):
         network = config.get("network", {})
         if not isinstance(network, dict) or network.keys() - {"enabled", "bind", "port"}:
             raise ValueError
-        port = network.get("port", 10100)
+        port = network.get("port", LISTENER.port)
         if (network.get("enabled", False) is not False
-                or network.get("bind", "127.0.0.1") != "127.0.0.1"
-                or type(port) is not int or port != 10100):
+                or network.get("bind", LISTENER.hostname) != LISTENER.hostname
+                or type(port) is not int or port != LISTENER.port):
             raise ValueError
     except (OSError, ValueError, RecursionError):
         raise LocalError("Cannot verify loopback-only defaults in ~/.magnitude/config.json. "
@@ -212,61 +214,108 @@ def start_server(cli, read_json):
         raise LocalError("Failed to launch ~/.magnitude/bin/magnitude serve. " + MANUAL) from None
 
 
-def previous_start_pending(lock):
-    # A client may time out or exit before its detached server binds. Check
-    # the recorded session leader without signalling it or passing a lock FD.
-    record = os.pread(lock, 32, 0)
-    if not re.fullmatch(rb"[1-9][0-9]{0,8}", record):
+def process_start(pid, deadline):
+    # Only query this PID's birth time. The CLI may exec an interpreter, and
+    # neither its name nor its command line is a reliable process identity.
+    timeout = min(1, deadline - time.monotonic())
+    if timeout > 0:
+        try:
+            code, data = run_probe(["/bin/ps", "-p", str(pid), "-o", "lstart="],
+                                   timeout=timeout, limit=64)
+            if not code and data.strip():
+                return bytes(data.strip())
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+    return b"-"
+
+
+def pending_pid(lock, deadline):
+    # A detached child can outlive its launcher. PID-only records from older
+    # versions cannot identify the session across PID reuse.
+    match = re.fullmatch(rb"([1-9][0-9]{0,8}):(.{1,64})", os.pread(lock, 80, 0))
+    if not match:
+        return None
+    pid = int(match[1])
+    if match[2] != b"-":
+        birth = process_start(pid, deadline)
+        if birth != b"-":
+            return pid if birth == match[2] else None
+    # Some environments restrict ps. Never renew this grace period on
+    # retries, even when an unrelated session leader reuses the PID.
+    return pid if 0 <= time.time() - os.fstat(lock).st_mtime < UNVERIFIED_GRACE else None
+
+
+def session_alive(pid):
+    if pid is None:
         return False
-    pid = int(record)
     try:
         return os.getsid(pid) == pid
     except ProcessLookupError:
         return False
+    except PermissionError:
+        # A denied lookup does not prove that the detached process exited.
+        return True
+
+
+def try_start_lock(directory):
+    fd = os.open(directory / ".agent-tools-serve.lock",
+                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+            raise LocalError("Unsafe Magnitude startup lock. " + MANUAL)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except (OSError, LocalError):
+        os.close(fd)
+        raise
+    return fd
 
 
 def ensure_ready(read_json, deadline):
     status = health(read_json, deadline)
-    if status == "ready":
-        return
     lock = None
     child = None
+    pending = None
+    # Only the first probe may trigger startup. Contenders and clients that
+    # saw a listener can observe failure but never relaunch in this attempt.
+    can_start = status == "unreachable"
     try:
-        if status == "unreachable":
-            if sandboxed():
-                raise LocalError("Magnitude is unavailable inside agent-sandbox. " + MANUAL)
-            directory = Path.home() / ".magnitude"
-            cli = directory / "bin/magnitude"
-            if not cli.is_absolute() or not cli.is_file() or not os.access(cli, os.X_OK):
-                raise LocalError("Missing or non-executable ~/.magnitude/bin/magnitude. Check the CLI installation.")
-            lock = os.open(directory / ".agent-tools-serve.lock",
-                           os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
-            info = os.fstat(lock)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-                raise LocalError("Unsafe Magnitude startup lock. " + MANUAL)
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                # Another launcher owns this attempt. Only observe readiness.
-                pass
-            else:
-                remaining = deadline - time.monotonic()
-                if remaining > 0 and not previous_start_pending(lock) and refused(min(1, remaining)):
-                    child = start_server(cli, read_json)
-                    os.ftruncate(lock, 0)
-                    os.write(lock, str(child.pid).encode("ascii"))
-        while time.monotonic() < deadline:
-            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
-            status = health(read_json, deadline)
+        while True:
             if status == "ready":
-                if child is not None:
+                if lock is not None:
                     os.ftruncate(lock, 0)
                 return
             if child is not None and child.poll() is not None:
                 os.ftruncate(lock, 0)
                 raise LocalError(f"Magnitude serve exited before readiness (status {child.returncode}). " + MANUAL)
-        raise LocalError(f"Timed out after {START_TIMEOUT}s waiting for Magnitude on port 10100. "
-                         "Check the listener or retry once initialization finishes.")
+            if time.monotonic() >= deadline:
+                raise LocalError(f"Timed out after {START_TIMEOUT}s waiting for Magnitude on port {LISTENER.port}. "
+                                 "Check the listener and any pending Magnitude serve process.")
+            if status == "unreachable" and child is None:
+                if sandboxed():
+                    raise LocalError("Magnitude is unavailable inside agent-sandbox. " + MANUAL)
+                if lock is None:
+                    directory = Path.home() / ".magnitude"
+                    cli = directory / "bin/magnitude"
+                    if not cli.is_absolute() or not cli.is_file() or not os.access(cli, os.X_OK):
+                        raise LocalError("Missing or non-executable ~/.magnitude/bin/magnitude. Check the CLI installation.")
+                    lock = try_start_lock(directory)
+                    if lock is not None:
+                        pending = pending_pid(lock, deadline)
+                if lock is not None and not session_alive(pending):
+                    remaining = deadline - time.monotonic()
+                    if remaining > 0 and refused(min(1, remaining)):
+                        os.ftruncate(lock, 0)
+                        if not can_start:
+                            raise LocalError("Magnitude startup failed or the service stopped before readiness. " + MANUAL)
+                        child = start_server(cli, read_json)
+                        os.write(lock, str(child.pid).encode("ascii") + b":" + process_start(child.pid, deadline))
+                can_start = False
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+            status = health(read_json, deadline)
     except OSError:
         raise LocalError("Cannot check the loopback port or lock Magnitude startup. " + MANUAL) from None
     finally:
