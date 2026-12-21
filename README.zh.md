@@ -371,30 +371,40 @@ token 不打印，也不写入 prompt。
 
 ### 本地模型设置
 
-请单独安装 Magnitude 和模型。项目安装和两个同步脚本均无需启动 Magnitude，不会加载模型或修改上下文，也无需新增密钥。首次使用本地启动器前，运行以下命令启动推理服务。
+请单独安装 Magnitude 和模型，无需新增密钥。使用下表内置 URL 时，照常调用 `local_claude`、`local_codex`、`local_codex_app`、`claude-agent-run --provider local` 或 `codex-agent-run --provider local`：若服务未运行，启动器会按需启动服务，等待就绪后再按下述规则选择模型。已就绪的服务（包括 Magnitude Desktop 启动的服务）会直接复用。正在初始化的服务有有界等待时间；多个客户端同时调用时会避免重复启动。
 
-```bash
-~/.magnitude/bin/magnitude serve
-```
+服务冷启动可能需要一些时间。服务就绪后，首次推理也可能因加载所选模型而较慢；服务就绪并不代表模型已驻留内存。若有多个未加载模型，请先按下述方式设置空闲时的默认模型再调用启动器。
 
 | 运行时 | 默认基础 URL | `api_key` |
 | --- | --- | --- |
 | Codex Responses | `http://127.0.0.1:10100/inference/v1` | 空字符串 `""` |
 | Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | 占位值 `local` |
 
-每次调用 `local_claude`、`local_codex`、`local_codex_app`、`claude-agent-run --provider local` 或 `codex-agent-run --provider local`，启动器都会检查同源的 `/health` 并读取 `/inference/v1/models`。默认服务还会通过 `~/.magnitude/bin/magnitude models list --json` 检查安装和加载状态，请确保该路径下的程序可执行。其他源只使用各自服务返回的模型列表。
+**启动范围。** 仅当 URL 完全匹配内置的 `http://127.0.0.1:10100/inference/v1`（Codex）或 `http://127.0.0.1:10100/inference/anthropic`（Claude）时，才会自动启动。自定义端点（包括其他主机、路径或端口）需要自行启动服务。安装、同步、preflight/仅检查命令、云端 provider 和直接运行 `codex -p local` 均不会启动 Magnitude。安装和同步可在服务停止时执行，不会加载模型或修改上下文。自动启动不会安装 Magnitude、注册开机启动或新增常驻守护进程，也不会修改全局配置。
+
+自动启动仅使用 `~/.magnitude/bin/magnitude serve`，并与客户端安全分离。Magnitude 0.3.45 中，手动执行此命令会在前台运行。自动启动不会向服务传递 Agent 凭据、管道、额外文件描述符或工作区当前目录，也不会扩大其配置或网络暴露范围。请确保该固定路径下是可信且可执行的 CLI。CLI 缺失、启动失败、等待就绪超时或端口被无关服务占用时，启动器会给出诊断并退出，不会终止或替换用户进程。客户端退出时也不会强制关闭服务。
+
+**沙箱使用。** `agent-sandbox --deny-list` 保留 runner 启动前的回环连接检查，不会在沙箱外启动 Magnitude。若该检查要求服务已运行，请先在获准的终端中手动启动 Magnitude，再重试；自动启动不会绕过沙箱限制。手动启动（也适用于自定义配置）的命令为：
+
+```bash
+~/.magnitude/bin/magnitude serve
+```
+
+每次通过上述本地入口使用 Magnitude，都会检查同源的 `/health` 并读取 `/inference/v1/models`。自动启动的就绪判定要求 Magnitude 健康接口返回 HTTP 200、`"service":"magnitude-acn"` 和 `"state":{"_tag":"Ready"}`。默认服务还会通过 `~/.magnitude/bin/magnitude models list --json` 检查安装和加载状态，请确保该路径下的程序可执行。其他源只使用各自服务返回的模型列表。
 
 1. 优先选择唯一活跃的模型（`Ready`、`Requested` 或 `Loading`）。遇到 `Stopping` 时请等待停止后重试。排除加载失败、尚未安装完成或正在移除的模型。更新期间，若 API 仍列出原版本的完整 ID，该版本仍可参与选择。
 2. 空闲时（`Stopped` 或 `Unloaded`）若只有一个可用模型，即使已保存的默认 ID 过期，也会选用该模型。
 3. 空闲时若有多个可用模型，请在 `~/.config/agent-tools/endpoints.json`（权限 `600`）中将对应运行时的 `upstream_model` 设为列表中的完整 ID。新安装默认为 `""`，原有 ID 仅在此时用于选择。服务数据缺失、多个模型同时活跃或无法确定唯一模型时，启动器报错退出。
 
-**切换模型。** 在 Magnitude 中加载目标模型，或修改空闲时的默认 ID，然后重新启动。已有会话沿用原设置。启动器读取 `context_length`，在原生上限内按 7/8 设置自动压缩阈值（256K → 224K），优先选择 `max`，其次选择支持的最高兼容档位。输出上限交由客户端决定。
+**空闲卸载。** 如需自行设置模型空闲卸载时间，可修改 `~/.magnitude/config.json` 中的 `modelIdleTimeoutMinutes`；默认值为 60 分钟，文件修改在下次服务启动时生效。Magnitude Desktop 的 **Settings → General → Unload idle models** 设置会立即生效。这些启动器不会修改上述设置，也不会为应用设置而重启已运行的服务。
+
+**切换模型。** 在 Magnitude 中加载目标模型，或修改空闲时的默认 ID，然后再次调用启动器。已有会话沿用原设置。启动器读取 `context_length`，在原生上限内按 7/8 设置自动压缩阈值（256K → 224K），优先选择 `max`，其次选择支持的最高兼容档位。输出上限交由客户端决定。
 
 没有兼容的推理档位时，Claude 使用 `CLAUDE_CODE_EFFORT_LEVEL=auto` 和 `MAX_THINKING_TOKENS=0`，避免发送 effort 和自适应思考参数。若模型声明的兼容档位只有 `none`，或需要覆盖继承的推理设置，Codex 会设置 `model_reasoning_effort="none"`。其他不支持推理的情况则省略该设置。
 
 Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端在 `~/.codex-agent/app-data/local/` 下为不同配置使用独立的应用目录。迁移用户主目录后，相同配置仍使用原来的历史记录目录。对于私有 HTTPS 端点，元数据检查会沿用 `CURL_CA_BUNDLE`、`SSL_CERT_FILE` 和 `SSL_CERT_DIR`。
 
-**直接运行 Codex。** `codex -p local` 无法在启动时发现模型或动态调整上下文和推理档位。离线同步时，`sync-codex-agent.sh` 将明确配置且安全的 `local.codex.upstream_model` 写入静态模型卡及模型目录。**未同步明确的模型 ID 时，直接运行 `codex -p local` 没有可用目标。** 若 ID 为空、不安全或占用保留名称（包括与原生模型目录冲突），则保留 `local` 占位符。修改静态目标后需重新同步。即使已同步的 ID 过期，启动器、runner 和桌面端仍会发现活跃模型或唯一可用模型。
+**直接运行 Codex。** 使用 `codex -p local` 前请自行启动服务；此命令不会启动 Magnitude，也无法在启动时发现模型或动态调整上下文和推理档位。离线同步时，`sync-codex-agent.sh` 将明确配置且安全的 `local.codex.upstream_model` 写入静态模型卡及模型目录。**未同步明确的模型 ID 时，直接运行 `codex -p local` 没有可用目标。** 若 ID 为空、不安全或占用保留名称（包括与原生模型目录冲突），则保留 `local` 占位符。修改静态目标后需重新同步。即使已同步的 ID 过期，启动器、runner 和桌面端仍会发现活跃模型或唯一可用模型。
 
 **部署更新。** 同步会保留私有连接。如需从旧的自定义端点迁移，将 `config/endpoints.example.json` 中完整的 `default.local` 对象复制到私有文件的 `override.local`，保留其他条目。优先级从高到低为私有 `override`、私有 `default`、项目默认值。在更新后的仓库中执行以下命令，再重新打开会话。
 

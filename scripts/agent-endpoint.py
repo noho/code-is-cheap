@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import shutil
+import subprocess
 from urllib.parse import urlsplit
 
 FIELDS = {"base_url", "upstream_model", "api_key"}
@@ -26,8 +27,12 @@ def unique_object(pairs):
     return result
 
 
+def invalid_constant(value):
+    raise ValueError("non-finite JSON number")
+
+
 def read_json(text):
-    return json.loads(text, object_pairs_hook=unique_object)
+    return json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
 
 
 def validate_url(url):
@@ -47,9 +52,15 @@ def validate_url(url):
     parts.port
 
 
+MAGNITUDE_PATHS = {"codex": "/inference/v1", "claude": "/inference/anthropic"}
+
+
 def magnitude_endpoint(value, runtime):
-    path = {"codex": "/inference/v1", "claude": "/inference/anthropic"}[runtime]
-    return urlsplit(value["base_url"]).path.rstrip("/") == path
+    return urlsplit(value["base_url"]).path.rstrip("/") == MAGNITUDE_PATHS[runtime]
+
+
+def builtin_magnitude(url, runtime):
+    return url == "http://127.0.0.1:10100" + MAGNITUDE_PATHS[runtime]
 
 
 def validate_document(doc, known=None):
@@ -211,8 +222,25 @@ class FullAccessConflict(ValueError):
     pass
 
 
+def check_custom_service(value, runtime):
+    base = value["base_url"].rstrip("/")
+    if magnitude_endpoint(value, runtime):
+        base = base.removesuffix(MAGNITUDE_PATHS[runtime])
+    elif runtime == "codex":
+        base = base.removesuffix("/v1")
+    try:
+        subprocess.run(["curl", "-q", "--globoff", "-fsS", "--max-time", "2", "--",
+                        base + "/health"], check=True, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        raise NativeExecError(f"Cannot reach local/{runtime} service. Check curl and endpoints.json.") from None
+
+
 def local_settings(value, runtime):
     # Only launch paths depend on discovery. Sync, shim and validation are offline.
+    builtin = builtin_magnitude(value["base_url"], runtime)
+    if not builtin:
+        check_custom_service(value, runtime)
     if not magnitude_endpoint(value, runtime):
         if runtime == "codex":
             return dict(model=value["upstream_model"], model_reasoning_effort="max")
@@ -223,8 +251,8 @@ def local_settings(value, runtime):
         raise NativeExecError("Missing Magnitude helper. Run ./scripts/sync-agent-tools.sh.") from None
     try:
         if runtime == "codex":
-            return codex_settings(value, Path(os.environ["CODEX_HOME"]), read_json)
-        return resolve(value, runtime, read_json)
+            return codex_settings(value, Path(os.environ["CODEX_HOME"]), read_json, builtin=builtin)
+        return resolve(value, runtime, read_json, builtin=builtin)
     except LocalError as error:
         raise NativeExecError(str(error)) from None
 
@@ -343,8 +371,12 @@ def main(error_fd=None):
             exec_native(command, os.environ)
         elif args.initialize:
             initialize()
+        elif args.check and (args.local_codex_options or args.launch_claude):
+            parser.error("--check cannot be combined with launch options")
         elif args.local_codex_options:
-            options = local_settings(connection("local", "codex"), "codex")
+            # Decide startup on the literal URL before Codex normalizes slashes.
+            value = load_endpoints()["local"]["codex"]
+            options = local_settings(value, "codex")
             for key, value in options.items():
                 print(f"{key}={json.dumps(value, ensure_ascii=False)}")
         elif args.launch_claude:

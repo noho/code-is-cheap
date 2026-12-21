@@ -1216,6 +1216,11 @@ class EndpointTests(unittest.TestCase):
             bins = home / "bin"
             stage_helper(bins)
             marker = home / "health-url"
+            (home / ".codex").mkdir()
+            (home / ".codex/local.config.toml").touch()
+            for client in ("codex", "claude"):
+                (bins / client).write_text("#!/bin/sh\nexit 0\n")
+                (bins / client).chmod(0o755)
             curl = bins / "curl"
             curl.write_text(
                 '#!/bin/sh\nfor arg in "$@"; do last="$arg"; done\nprintf "%s" "$last" > '
@@ -1242,7 +1247,7 @@ class EndpointTests(unittest.TestCase):
                         "zsh",
                         "-f",
                         "-c",
-                        'source "$1"; _local_agent_require_service "$2"',
+                        'source "$1"; "local_$2" ping',
                         "_",
                         str(ROOT / "scripts/agent-tools.zsh"),
                         runtime,

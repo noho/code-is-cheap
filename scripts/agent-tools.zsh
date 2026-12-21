@@ -73,32 +73,6 @@ _claude_agent_max_context() {
   esac
 }
 
-_local_agent_require_service() {
-  local base_url origin url_path
-  local runtime="${1:-claude}"
-  base_url="$(_agent_tools_base_url local "${1:-claude}")" || return 1
-  # Magnitude exposes health at the server root, not under inference.
-  # Normalize first so private llama.cpp/custom URLs also accept trailing slashes.
-  while [[ "$base_url" == */ ]]; do base_url="${base_url%/}"; done
-  # Match only the selected runtime's root inference path, never the host or
-  # a suffix within a private custom prefix.
-  origin="${base_url#*://}"
-  origin="${base_url%%://*}://${origin%%/*}"
-  url_path="${base_url#"$origin"}"
-  case "$runtime:$url_path" in
-    codex:/inference/v1|claude:/inference/anthropic) base_url="$origin" ;;
-    *) [[ "$runtime" == codex ]] && base_url="${base_url%/v1}" ;;
-  esac
-  command -v curl >/dev/null 2>&1 || {
-    echo "curl 未安装" >&2
-    return 1
-  }
-  curl -q --globoff -fsS --max-time 2 "${base_url%/}/health" >/dev/null 2>&1 || {
-    echo "本地模型服务未启动或不可访问，请检查 endpoints.json 的 local/${1:-claude} URL" >&2
-    return 1
-  }
-}
-
 _claude_agent_launch() (
   emulate -L zsh
   unsetopt xtrace verbose
@@ -123,7 +97,7 @@ _claude_agent_launch() (
   local -a claude_args=()
   _agent_tools_scrub_credentials || return 1
   helper="$(_agent_tools_connection_helper)" || return 1
-  [[ "$agent_id" == local ]] && { _local_agent_require_service || return 1; api_timeout="3600000"; }
+  [[ "$agent_id" == local ]] && api_timeout="3600000"
   while (( $# > 0 )); do
     case "$1" in
       --) claude_args+=("$@"); break ;;
@@ -274,9 +248,6 @@ _codex_agent_require_home() {
       python3 "$helper" --check --provider "$agent_id" --runtime codex --require-key || return 1
       ;;
   esac
-  if [[ "$agent_id" == local ]]; then
-    _local_agent_require_service codex || return 1
-  fi
   _codex_agent_require_shim "$agent_id" || return 1
 }
 

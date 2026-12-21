@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -18,9 +19,28 @@ from test_model_catalog_generation import NATIVE, module as catalog, stage_cards
 MODEL = 'hf:owner/model/x.gguf'
 OTHER = 'hf:owner/other/y.gguf'
 
+# Each endpoint helper (including concurrent callers) sees its own sequence.
+SNAPSHOT_READER = '''import json,os,sys
+from pathlib import Path
+home = Path.home()
+def read_snapshot(field, path):
+ steps = home/'snapshots'
+ if not steps.exists():
+  return path.read_text()
+ trace = home/('trace-' + str(os.getppid()))
+ with trace.open('a') as log: print(field, file=log)
+ index = trace.read_text().splitlines().count(field) - 1
+ values = json.loads(steps.read_text())
+ return json.dumps(values[min(index,len(values)-1)][field])
+'''
+
 
 def installed(key, state='Unloaded', acquisition='Installed'):
     return dict(modelId=key, acquisitionState=dict(_tag=acquisition, residencyState=dict(_tag=state)))
+
+
+def serving(key, tag):
+    return installed(key) | dict(servingState=dict(_tag=tag))
 
 
 def metadata(key=MODEL, context=262144, efforts=('none', 'low', 'high', 'max')):
@@ -37,6 +57,20 @@ class LocalMagnitudeTests(unittest.TestCase):
         self.home = Path(self.temp.name)
         self.bins = self.home / 'bin'
         stage_helper(self.bins)
+        # Never consult the workstation's listener, even on a failed fake curl.
+        self.module = self.bins / 'local_magnitude.py'
+        with self.module.open('a') as module:
+            module.write("""
+def fixture_connection(address, timeout):
+    assert address == ("127.0.0.1", 10100) and timeout > 0
+    home = Path.home()
+    if (home/'denied').exists():
+        raise PermissionError
+    if (home/'absent').exists():
+        raise ConnectionRefusedError
+    return open(os.devnull)
+socket.create_connection = fixture_connection
+""")
         stage_cards(self.home / '.codex')
         (self.home / '.codex/config.toml').write_text(
             (ROOT / 'codex-agent/model-providers.toml').read_text())
@@ -49,27 +83,33 @@ class LocalMagnitudeTests(unittest.TestCase):
         self.capture = self.home / 'capture.json'
         self.health = self.home / 'health.txt'
         self.env = dict(HOME=str(self.home), PATH=str(self.bins)+':'+os.environ['PATH'],
-                        TMPDIR=str(self.home), CAPTURE=str(self.capture), HEALTH=str(self.health),
+                        TMPDIR=str(self.home), CAPTURE=str(self.capture),
                         AGENT_TOOLS_FILE=str(ROOT / 'scripts/agent-tools.zsh'))
-        self.write_stub('curl', """import os,sys
-from pathlib import Path
-home=Path.home()
+        self.write_stub('curl', SNAPSHOT_READER + """
 url=sys.argv[-1]
 if url.endswith('/models'):
  assert '--write-out' in sys.argv and '-L' not in sys.argv
  (home/'requested').write_text(url)
- print((home/'metadata').read_text()+'200',end='')
+ print(read_snapshot('api', home/'metadata')+'200',end='')
 else:
- with open(os.environ['HEALTH'],'a') as f: f.write(url+'\\n')
- sys.exit(int(os.environ.get('HEALTH_FAIL','0')))
+ with (home/'health.txt').open('a') as f: f.write(url+'\\n')
+ if (home/'absent').exists(): sys.exit(7)
+ if (home/'slow').exists():
+  (home/'slow').unlink()
+  sys.exit(28)
+ response=home/'response'
+ if response.exists():
+  print(response.read_text(),end='')
+  if (home/'initializing').exists(): response.unlink()
+ else:
+  print('{"service":"magnitude-acn","state":{"_tag":"Ready"}}200',end='')
 """)
         self.cli = self.home/'.magnitude/bin/magnitude'
         self.cli.parent.mkdir(parents=True)
-        self.write_stub(self.cli, """import os,sys
-from pathlib import Path
+        self.write_stub(self.cli, SNAPSHOT_READER + """
 assert sys.argv[1:]==['models','list','--json']
 assert 'ANTHROPIC_AUTH_TOKEN' not in os.environ
-print((Path.home()/'inventory').read_text())
+print(read_snapshot('cli', home/'inventory'))
 """)
         for runtime in ('claude', 'codex'):
             self.write_stub(runtime, '''import json,os,sys,tomllib
@@ -98,6 +138,9 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
         self.metadata.write_text(json.dumps(dict(object='list', data=models)))
         self.inventory.write_text(json.dumps(dict(models=states)))
 
+    def discovery_sequence(self, snapshots):
+        (self.home/'snapshots').write_text(json.dumps(snapshots))
+
     def write_stub(self, name, body):
         path = self.bins / name
         path.write_text('#!'+sys.executable+'\n'+body)
@@ -110,7 +153,241 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
     def run_shell(self, command, *args):
         return subprocess.run(['zsh', '-f', '-c', 'source "$1"; '+command, '_',
                                self.env['AGENT_TOOLS_FILE'], *args],
-                              env=self.env, capture_output=True, text=True)
+                              env=self.env, capture_output=True, text=True, timeout=12)
+
+    def cold_service(self):
+        (self.home/'absent').touch()
+        self.starts = self.home/'starts'
+        self.write_stub(self.cli, SNAPSHOT_READER + r'''import time
+if sys.argv[1:] == ['serve']:
+ def opened(fd):
+  try: os.fstat(fd)
+  except OSError: return False
+  return True
+ snapshot=dict(cwd=os.getcwd(), session=os.getsid(0)==os.getpid(), env=dict(os.environ),
+               fds=[fd for fd in range(3,256) if opened(fd)],
+               streams=[os.path.samestat(os.fstat(i),os.stat(os.devnull)) for i in range(3)])
+ with (home/'starts').open('a') as log: print(json.dumps(snapshot),file=log)
+ if (home/'fail').exists(): sys.exit(23)
+ deadline=time.monotonic()+10
+ while (home/'hold').exists() and time.monotonic()<deadline: time.sleep(0.02)
+ (home/'absent').unlink(missing_ok=True)
+ while not (home/'finish').exists() and time.monotonic()<deadline: time.sleep(0.02)
+ (home/'finished').touch()
+else:
+ assert sys.argv[1:] == ['models','list','--json'] and not (home/'absent').exists()
+ print(read_snapshot('cli', home/'inventory'))
+''')
+        def finish():
+            (self.home/'finish').touch()
+            (self.home/'hold').unlink(missing_ok=True)
+            if self.starts.exists() and not (self.home/'fail').exists():
+                self.wait_for(lambda: (self.home/'finished').exists())
+        self.addCleanup(finish)
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 5
+        while not condition():
+            if time.monotonic() >= deadline:
+                self.fail('timed out waiting for fake Magnitude')
+            time.sleep(0.02)
+
+    def test_cold_start_concurrent_runners_detach_and_reuse(self):
+        self.cold_service()
+        assessing = serving(MODEL, 'Assessing')
+        assessed = serving(MODEL, 'Assessed')
+        self.discovery_sequence([
+            dict(cli=dict(initializing=True, models=[]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessing]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessing]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessed]), api=dict(data=[])),
+            dict(cli=dict(initializing=False, models=[assessed]), api=dict(data=[metadata()])),
+        ])
+        with self.module.open('a') as module:
+            module.write("""
+real_flock = fcntl.flock
+def observe_flock(fd, mode):
+    try:
+        real_flock(fd, mode)
+    except BlockingIOError:
+        (Path.home()/'contended').touch()
+        raise
+fcntl.flock = observe_flock
+""")
+        (self.home/'hold').touch()
+        config = self.home/'.magnitude/config.json'
+        before = json.dumps(dict(modelIdleTimeoutMinutes=15, onboarding='complete',
+            models=dict(locations=[], paths={}, added=[], hidden=[], drafters={}), theme='system'))
+        config.write_text(before)
+        self.env.update(ANTHROPIC_AUTH_TOKEN='fixture', SSH_AUTH_SOCK='fixture',
+                        MAGNITUDE_HOST='0.0.0.0', HTTPS_PROXY='fixture',
+                        HTTP_PROXY='fixture', NODE_OPTIONS='fixture', OTHER='fixture')
+        def run(runtime):
+            return subprocess.run([str(ROOT/f'scripts/{runtime}-agent-run'), '--provider', 'local',
+                '--cwd', str(self.home), '--prompt', 'offline fixture', '--detail'],
+                env=self.env | dict(CAPTURE=str(self.home/runtime)), capture_output=True,
+                text=True, timeout=12)
+        with ThreadPoolExecutor(2) as pool:
+            first = pool.submit(run, 'codex')
+            try:
+                self.wait_for(self.starts.exists)
+                second = pool.submit(run, 'claude')
+                self.wait_for(lambda: (self.home/'contended').exists())
+            finally:
+                (self.home/'hold').unlink(missing_ok=True)
+            for result in (first.result(), second.result()):
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '')
+        self.check_card(json.loads((self.home/'codex').read_text())['card'])
+        self.assertEqual(json.loads((self.home/'claude').read_text())['settings']['env']['ANTHROPIC_MODEL'], MODEL)
+        self.assertEqual(self.launch('local_claude ping')['ANTHROPIC_MODEL'], MODEL)
+        self.assertEqual(self.launch()['model'], MODEL)
+        traces = list(self.home.glob('trace-*'))
+        self.assertEqual(len(traces), 4)
+        for trace in traces:
+            self.assertEqual(trace.read_text().splitlines(), ['cli', 'api'] * 5)
+        self.assertFalse((self.home/'finished').exists())
+        start, = map(json.loads, self.starts.read_text().splitlines())
+        self.assertTrue(start['session'])
+        self.assertEqual(start['cwd'], '/')
+        self.assertEqual(start['streams'], [True]*3)
+        self.assertEqual(start['fds'], [])
+        self.assertEqual(start['env']['HOME'], str(self.home))
+        self.assertEqual(start['env']['PATH'], '/usr/bin:/bin:/usr/sbin:/sbin')
+        self.assertFalse(set(self.env).intersection(start['env']) - {'HOME', 'PATH'})
+        self.assertEqual(config.read_text(), before)
+
+    def test_retry_after_timeout_waits_for_same_foreground_process(self):
+        self.cold_service()
+        (self.home/'hold').touch()
+        with self.module.open('a') as module:
+            module.write('\nSTART_TIMEOUT = 0.8\n')
+        for runtime in ('claude', 'codex'):
+            result = self.run_shell('local_' + runtime + ' ping')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Timed out', result.stderr)
+        self.assertFalse(self.capture.exists())
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+        (self.home/'hold').unlink()
+        self.wait_for(lambda: not (self.home/'absent').exists())
+        self.assertEqual(self.launch()['model'], MODEL)
+
+    def test_slow_then_initializing_service_is_reused(self):
+        self.cold_service()
+        (self.home/'absent').unlink()
+        (self.home/'.magnitude/config.json').write_text('{"network":{"enabled":true}}')
+        (self.home/'slow').touch()
+        (self.home/'initializing').touch()
+        (self.home/'response').write_text('{"service":"magnitude-acn","state":{"_tag":"Initializing"}}503')
+        self.assertEqual(self.launch()['model'], MODEL)
+        self.assertEqual(len(self.health.read_text().splitlines()), 3)
+        self.assertFalse(self.starts.exists())
+
+    def test_disabled_network_and_idle_unloading_allow_startup(self):
+        self.cold_service()
+        config = self.home/'.magnitude/config.json'
+        before = '{"modelIdleTimeoutMinutes":null,"network":{"enabled":false,"port":10100}}'
+        config.write_text(before)
+        self.check_card(self.launch())
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+        self.assertEqual(config.read_text(), before)
+
+    def test_stale_codex_route_cannot_start_default_service(self):
+        self.cold_service()
+        base = self.home/'.codex/config.toml'
+        base.write_text(base.read_text().replace('10100', '10101'))
+        result = self.run_shell('local_codex ping')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('sync-codex-agent.sh', result.stderr)
+        self.assertFalse(self.health.exists())
+        self.assertFalse(self.starts.exists())
+
+    def test_occupied_port_and_timeout_do_not_launch(self):
+        self.cold_service()
+        (self.home/'absent').unlink()
+        with self.module.open('a') as module:
+            module.write('\nSTART_TIMEOUT = 0.7\n')
+        for reply in ('not-json200', '{"service":"other","state":{"_tag":"Ready"}}200',
+                      '{"service":"magnitude-acn","state":{"_tag":"Ready"}}302',
+                      '{"service":"magnitude-acn","state":{"_tag":"Initializing"}}200'):
+            (self.home/'response').write_text(reply)
+            result = self.run_shell('local_claude ping')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('Timed out' if 'Initializing' in reply else 'occupied', result.stderr)
+        self.assertFalse(self.starts.exists())
+        self.assertFalse(self.capture.exists())
+
+    def test_missing_cli_denied_port_unsafe_config_and_failed_serve(self):
+        self.cold_service()
+        def fails(message):
+            result = self.run_shell('local_codex ping')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertFalse(self.capture.exists())
+        self.cli.chmod(0o600)
+        fails('Missing or non-executable')
+        self.cli.chmod(0o755)
+        (self.home/'denied').touch()
+        fails('loopback')
+        (self.home/'denied').unlink()
+        config = self.home/'.magnitude/config.json'
+        for raw in ('{', '[]', '{"models":NaN}', '{"host":"0.0.0.0"}', '{"port":10101}', '{"allowLan":true}',
+                    '{"modelIdleTimeoutMinutes":false}', '{"network":null}',
+                    '{"network":{"enabled":true}}', '{"network":{"enabled":0}}',
+                    '{"network":{"enabled":false,"bind":"0.0.0.0"}}', '{"network":{"bind":"::"}}',
+                    '{"network":{"enabled":false,"port":10101}}', '{"network":{"port":"10100"}}',
+                    '{"network":{"port":10101,"port":10100}}', '{"network":{"listen":"*"}}'):
+            config.write_text(raw)
+            fails('config.json')
+            self.assertEqual(config.read_text(), raw)
+        config.unlink()
+        self.assertFalse(self.starts.exists())
+        (self.home/'fail').touch()
+        fails('status 23')
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
+
+    def test_preflight_cloud_and_bare_codex_do_not_probe_or_start(self):
+        self.cold_service()
+        for runtime in ('claude', 'codex'):
+            runner = f'{runtime}-agent-run'
+            (self.bins/runner).symlink_to(ROOT/'scripts'/runner)
+            result = subprocess.run(['bash', str(ROOT/'scripts/sub-agent-preflight'),
+                '--runtime', runtime, '--provider', 'local', '--cwd', str(self.home),
+                '--task', 'offline fixture'], env=self.env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        cloud = FACTORY['default']['mimo']['claude'] | dict(api_key='fixture')
+        private_doc(self.home, {'default': {'mimo': {'claude': cloud}}})
+        for command in ('mimo_claude ping', 'CODEX_HOME="$HOME/.codex" codex -p local'):
+            result = self.run_shell(command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.health.exists())
+        self.assertFalse(self.starts.exists())
+
+    def test_sandbox_check_and_nonliteral_endpoints_never_start(self):
+        self.cold_service()
+        helper = self.bins/'agent-endpoint.py'
+        for runtime in ('claude', 'codex'):
+            result = subprocess.run([sys.executable, str(helper), '--check', '--provider', 'local',
+                                     '--runtime', runtime], env=self.env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.health.exists())
+        self.env['AGENT_SANDBOX_ACTIVE'] = '1'
+        for runtime in ('claude', 'codex'):
+            result = self.run_shell('local_' + runtime + ' ping')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('manually', result.stderr)
+        del self.env['AGENT_SANDBOX_ACTIVE']
+        for runtime in ('claude', 'codex'):
+            value = FACTORY['default']['local'][runtime]
+            base = value['base_url']
+            for url in (base+'/', base.replace('10100','10101'), base.replace('127.0.0.1','localhost'),
+                        base.replace('http:', 'https:'), base.replace('http:', 'HTTP:')):
+                private_doc(self.home, {'default': {'local': {runtime: value | dict(base_url=url)}}})
+                result = self.run_shell('local_' + runtime + ' ping')
+                self.assertNotEqual(result.returncode, 0, url)
+                self.assertIn('Cannot reach', result.stderr)
+        self.assertFalse(self.starts.exists())
+        self.assertFalse(self.capture.exists())
 
     def check_selection(self, runtime):
         self.assertEqual((self.home/'requested').read_text(), 'http://127.0.0.1:10100/inference/v1/models')
@@ -198,13 +475,30 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
                 value['upstream_model'] = MODEL
                 config = private_doc(self.home, {'default':{}, 'override':{'local':{runtime:value}}})
                 before = config.read_bytes()
-                done = self.run_shell('_local_agent_require_service "$2"', runtime)
+                if runtime == 'codex':
+                    base = self.home / '.codex/config.toml'
+                    base.write_text((ROOT/'codex-agent/model-providers.toml').read_text().replace(
+                        FACTORY['default']['local']['codex']['base_url'], url.rstrip('/')))
+                done = self.run_shell('local_' + runtime + ' ping')
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(self.health.read_text().splitlines()[-1], expected)
                 self.assertEqual(config.read_bytes(), before)
 
+    def test_codex_trailing_slash_discovers_on_normalized_route_without_startup(self):
+        self.cold_service()
+        value = FACTORY['default']['local']['codex'].copy()
+        value['base_url'] += '/'
+        private_doc(self.home, {'default': {'local': {'codex': value}}})
+        self.assertNotEqual(self.run_shell('local_codex ping').returncode, 0)
+        self.assertFalse(self.starts.exists())
+        (self.home/'absent').unlink()
+        self.serve([metadata(OTHER), metadata()], [installed(MODEL, 'Loading'), installed(OTHER)])
+        self.check_card(self.launch())
+        self.check_selection('codex')
+        self.assertFalse(self.starts.exists())
+
     def test_failed_health_prevents_native_launch_for_both_runners(self):
-        self.env['HEALTH_FAIL'] = '22'
+        (self.home/'response').write_text('{"service":"unrelated"}200')
         for runtime in ('claude', 'codex'):
             self.clear_markers()
             done = subprocess.run([str(ROOT / f'scripts/{runtime}-agent-run'), '--provider',
@@ -229,11 +523,83 @@ assert 'EXTRA_SECRET' not in os.environ
         self.assertEqual(self.launch()['model'], MODEL)
 
     def test_initializing_inventory_prevents_launch(self):
+        with self.module.open('a') as module:
+            module.write('\nSTART_TIMEOUT = 1\n')
         inventory = json.loads(self.inventory.read_text())
         self.inventory.write_text(json.dumps(inventory | {'initializing': True}))
         done = self.run_shell('local_codex ping')
         self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Timed out', done.stderr)
         self.assertIn('initializing', done.stderr)
+        self.assertFalse(self.capture.exists())
+
+    def test_assessment_timeout_never_selects_a_partial_list(self):
+        with self.module.open('a') as module:
+            module.write('\nSTART_TIMEOUT = 1\n')
+        self.serve([metadata()], [serving(MODEL, 'Assessed'), serving(OTHER, 'Assessing')])
+        done = self.run_shell('local_claude ping')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Timed out', done.stderr)
+        self.assertFalse(self.capture.exists())
+
+    def test_assessment_does_not_select_the_first_advertised_model(self):
+        other = serving(OTHER, 'Assessed')
+        self.discovery_sequence([
+            dict(cli=dict(models=[other, serving(MODEL, 'Assessing')]), api=dict(data=[metadata(OTHER)])),
+            dict(cli=dict(models=[other, serving(MODEL, 'Assessed')]), api=dict(data=[metadata(OTHER)])),
+            dict(cli=dict(models=[other, serving(MODEL, 'Assessed')]), api=dict(data=[metadata(OTHER), metadata()])),
+        ])
+        done = self.run_shell('local_claude ping')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('Multiple Magnitude models', done.stderr)
+        self.assertFalse(self.capture.exists())
+        value = FACTORY['default']['local']['codex'] | dict(upstream_model=MODEL)
+        private_doc(self.home, {'default': {'local': {'codex': value}}})
+        self.check_card(self.launch())
+
+    def test_permanent_discovery_errors_are_not_retried(self):
+        one, two = serving(MODEL, 'Assessed'), serving(OTHER, 'Assessed')
+        for cli, api, reason in (
+                (dict(models=[]), dict(data=[]), 'No servable'),
+                (dict(models=[one, two]), dict(data=[metadata(), metadata(OTHER)]), 'Multiple'),
+                (dict(models=[one], initializing=0), dict(data=[]), 'initialization state'),
+                (dict(models=[one | dict(servingState=None)]), dict(data=[]), 'serving state'),
+                (dict(models=[serving(MODEL, 'Assessing')]), dict(data=None), 'data list'),
+                (dict(models=[one, serving(OTHER, 'Assessing')]), dict(data=[metadata(context=False)]),
+                 'context_length'),
+                (dict(models=[one]), dict(data=[metadata(context=False)]), 'context_length'),
+                (dict(models=None), dict(data=[]), 'models list')):
+            with self.subTest(reason=reason):
+                self.discovery_sequence([
+                    dict(cli=cli, api=api),
+                    dict(cli=dict(models=[one]), api=dict(data=[metadata()])),
+                ])
+                done = self.run_shell('local_claude ping')
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(reason, done.stderr)
+                self.assertFalse(self.capture.exists())
+
+    def test_assessed_but_unadvertised_model_has_only_a_short_grace_period(self):
+        self.discovery_sequence([dict(cli=dict(models=[serving(MODEL, 'Assessed')]), api=dict(data=[]))])
+        done = self.run_shell('local_claude ping')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('No servable Magnitude model', done.stderr)
+        trace, = self.home.glob('trace-*')
+        self.assertEqual(trace.read_text().splitlines(), ['cli', 'api'] * 4)
+        self.assertFalse(self.capture.exists())
+
+    def test_failed_inventory_during_assessment_stops_discovery(self):
+        self.discovery_sequence([dict(cli=dict(models=[serving(MODEL, 'Assessing')]), api=dict(data=[]))])
+        with self.cli.open('a') as cli:
+            cli.write("""
+if (home/'listed').exists(): sys.exit(1)
+(home/'listed').touch()
+""")
+        done = self.run_shell('local_codex ping')
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('magnitude models list', done.stderr)
+        trace, = self.home.glob('trace-*')
+        self.assertEqual(trace.read_text().splitlines(), ['cli', 'api', 'cli'])
         self.assertFalse(self.capture.exists())
 
     def test_desktop_launcher_composes_defaults_without_opening_app(self):
@@ -251,6 +617,7 @@ assert 'EXTRA_SECRET' not in os.environ
         composer.chmod(0o755)  # Match sync-agent-tools.sh's install mode.
         self.assertEqual(shutil.which(composer.name, path=self.env['PATH']), str(composer))
         self.write_stub('fake-open', 'import sys\n')
+        self.cold_service()
         done = self.run_shell('local_codex_app "$2"', str(self.home))
         self.assertEqual(done.returncode, 0, done.stderr)
         app_root = self.home / '.codex-agent/app-data/local'
@@ -259,7 +626,8 @@ assert 'EXTRA_SECRET' not in os.environ
         self.check_card(composed)
         self.assertEqual(composed['model_providers']['local_llama']['base_url'],
                          'http://127.0.0.1:10100/inference/v1')
-        self.assertEqual(self.health.read_text().strip(), 'http://127.0.0.1:10100/health')
+        self.assertEqual(set(self.health.read_text().splitlines()), {'http://127.0.0.1:10100/health'})
+        self.assertEqual(len(self.starts.read_text().splitlines()), 1)
         self.inherit_codex_effort()
         self.serve([metadata(OTHER, 65536, [])], [installed(OTHER)])
         done = self.run_shell('local_codex app "$2"', str(self.home))

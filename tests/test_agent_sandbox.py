@@ -678,6 +678,7 @@ class CodexCATests(unittest.TestCase):
         helper.connection.return_value = {'base_url':route}
         if local:
             helper.magnitude_endpoint = sandbox.connection_helper().magnitude_endpoint
+            helper.builtin_magnitude = sandbox.connection_helper().builtin_magnitude
         if subscription:
             helper.connection.side_effect = AssertionError('subscription must not query a gateway key')
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -723,6 +724,21 @@ class CodexCATests(unittest.TestCase):
                 self.assertIn(str(module), err)
             else:
                 self.assertEqual(out, 'setup_status=ok\n')
+            execute.assert_not_called()
+
+    def test_stopped_magnitude_requires_manual_start_before_sandbox(self):
+        route = 'http://127.0.0.1:10100/inference/anthropic'
+        with unittest.mock.patch.object(sandbox.socket, 'create_connection',
+                                       side_effect=ConnectionRefusedError) as connect:
+            code, out, err, execute = self.run_main({}, check=True, runtime='claude',
+                                                   local=True, route=route)
+            self.assertEqual(code, 0, err)
+            connect.assert_not_called()
+            code, out, err, execute = self.run_main({}, check=False, runtime='claude',
+                                                   local=True, route=route)
+            self.assertEqual(code, 1)
+            self.assertIn('Start Magnitude manually', err)
+            connect.assert_called_once_with(('127.0.0.1', 10100), timeout=2)
             execute.assert_not_called()
 
     def test_subscription_check_and_launch_classification_and_staging(self):

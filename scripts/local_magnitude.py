@@ -1,11 +1,14 @@
-"""Read-only Magnitude discovery and per-selection Codex catalog rendering."""
+"""On-demand Magnitude startup, discovery and per-selection Codex catalog rendering."""
 
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import selectors
+import socket
+import stat
 import subprocess
 import tempfile
 import time
@@ -15,6 +18,14 @@ from urllib.parse import urlsplit
 
 class LocalError(ValueError):
     pass
+
+
+class ModelsPending(LocalError):
+    """A valid snapshot that is still being built."""
+
+
+class PublicationPending(ModelsPending):
+    """CLI assessment finished but the API may not yet reflect it."""
 
 
 MAX_BYTES = 4 * 1024 * 1024
@@ -27,9 +38,22 @@ ACQUISITIONS_WITH_RESIDENCY = {
     "OptimizationPending", "Optimizing", "RemoveFailed", "External",
 }
 RESYNC = "Check the local Codex card, catalog and URL. Run ./scripts/sync-codex-agent.sh."
+ORIGIN = "http://127.0.0.1:10100"
+START_TIMEOUT = 30
+MANUAL = "Start Magnitude manually with ~/.magnitude/bin/magnitude serve."
 
 
-def probe(command, source, read_json):
+def sandboxed():
+    return any(os.environ.get(key) for key in (
+        "AGENT_SANDBOX_ACTIVE", "AGENT_SANDBOX_ENDPOINT_HELPER",
+        "AGENT_SANDBOX_CODEX_HOME", "AGENT_SANDBOX_CLAUDE"))
+
+
+def cli_environment():
+    return {"HOME": str(Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
+
+
+def run_probe(command, timeout=6, limit=MAX_BYTES):
     # No inherited credentials, client overrides or interactive input. Preserve
     # the sandbox's network proxy and private temporary directory.
     env = {k: v for k, v in os.environ.items()
@@ -38,29 +62,43 @@ def probe(command, source, read_json):
         for name in ("CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR"):
             if name in os.environ:
                 env[name] = os.environ[name]
+    if not sandboxed():
+        if command[0] != "curl":
+            env = cli_environment()
+        elif command[-1].startswith(ORIGIN + "/"):
+            env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=env,
+                          cwd="/" if command[0] != "curl" else None) as proc:
+        try:
+            deadline = time.monotonic() + timeout
+            data = bytearray()
+            with selectors.DefaultSelector() as selector:
+                selector.register(proc.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise TimeoutError
+                    chunk = os.read(proc.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                    if len(data) > limit:
+                        raise ValueError
+            return proc.wait(timeout=deadline - time.monotonic()), data
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def probe(command, source, read_json, deadline):
+    timeout = 6 if deadline is None else min(6, deadline - time.monotonic())
     try:
-        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, env=env) as proc:
-            try:
-                deadline = time.monotonic() + 6
-                data = bytearray()
-                with selectors.DefaultSelector() as selector:
-                    selector.register(proc.stdout, selectors.EVENT_READ)
-                    while True:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0 or not selector.select(remaining):
-                            raise ValueError
-                        chunk = os.read(proc.stdout.fileno(), 65536)
-                        if not chunk:
-                            break
-                        data.extend(chunk)
-                        if len(data) > MAX_BYTES:
-                            raise ValueError
-                if proc.wait(timeout=deadline - time.monotonic()):
-                    raise ValueError
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
+        if timeout <= 0:
+            raise TimeoutError
+        code, data = run_probe(command, timeout=timeout)
+        if code:
+            raise ValueError
         if command[0] == "curl":
             # Do not follow redirects or accept a redirect body as metadata.
             if data[-3:] != b"200":
@@ -70,8 +108,170 @@ def probe(command, source, read_json):
         if not isinstance(doc, dict):
             raise ValueError
         return doc
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+    except (TimeoutError, subprocess.TimeoutExpired):
+        raise LocalError(f"Timed out reading Magnitude {source}. Check initialization and retry.") from None
+    except (OSError, ValueError, RecursionError):
         raise LocalError(f"Cannot read {source}. Check Magnitude, permissions and valid bounded JSON.") from None
+
+
+def health(read_json, deadline):
+    # A stalled connection is evidence of a listener. Give it the remaining
+    # budget, even if it takes longer than the usual metadata probe.
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return "waiting"
+    try:
+        code, data = run_probe(
+            ["curl", "-q", "--globoff", "-sS", "--max-time", f"{remaining:.3f}",
+             "--write-out", "%{http_code}", "--", ORIGIN + "/health"],
+            timeout=remaining, limit=65536)
+        if code == 7:
+            return "unreachable"
+        if code == 28:
+            return "waiting"
+        if code or data[-3:] not in (b"200", b"503"):
+            raise ValueError
+        doc = read_json(data[:-3].decode("utf-8"))
+        if not isinstance(doc, dict) or doc.get("service") != "magnitude-acn":
+            raise ValueError
+        state = doc.get("state")
+        if not isinstance(state, dict):
+            raise ValueError
+        if state.get("_tag") == "Ready" and data[-3:] == b"200":
+            return "ready"
+        if state.get("_tag") in ("Initializing", "Starting"):
+            return "waiting"
+        raise ValueError
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return "waiting"
+    except OSError:
+        raise LocalError("Cannot run curl to check Magnitude /health.") from None
+    except (ValueError, RecursionError):
+        raise LocalError("Port 10100 is occupied or returned invalid Magnitude /health. "
+                         "Check the listener and Magnitude state.") from None
+
+
+def refused(timeout):
+    # curl exit 7 also covers permission failures. Only ECONNREFUSED permits
+    # startup. Recheck directly under the lock, outside agent-sandbox only.
+    try:
+        with socket.create_connection(("127.0.0.1", 10100), timeout=timeout):
+            return False
+    except ConnectionRefusedError:
+        return True
+    except TimeoutError:
+        return False
+
+
+def check_config(path, read_json):
+    try:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            return
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+                raise ValueError
+            config = read_json(stream.read(1024 * 1024 + 1).decode("utf-8"))
+        # Desktop also stores model and UI preferences here. Restrict the
+        # listener configuration without enumerating unrelated preferences.
+        if not isinstance(config, dict):
+            raise ValueError
+        idle = config.get("modelIdleTimeoutMinutes")
+        if idle is not None and (type(idle) is not int or idle <= 0):
+            raise ValueError
+        # Reject alternative top-level listener overrides as well.
+        overrides = {re.sub(r"[.\s_-]", "", key.lower()) for key in config if key != "network"}
+        if overrides & {"host", "port", "address", "bind", "bindaddress", "listen", "listenaddress",
+                        "allowlan", "allowremote", "server", "network", "networkenabled", "networkbind",
+                        "networkport"}:
+            raise ValueError
+        network = config.get("network", {})
+        if not isinstance(network, dict) or network.keys() - {"enabled", "bind", "port"}:
+            raise ValueError
+        port = network.get("port", 10100)
+        if (network.get("enabled", False) is not False
+                or network.get("bind", "127.0.0.1") != "127.0.0.1"
+                or type(port) is not int or port != 10100):
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        raise LocalError("Cannot verify loopback-only defaults in ~/.magnitude/config.json. "
+                         + MANUAL) from None
+
+
+def start_server(cli, read_json):
+    check_config(cli.parent.parent / "config.json", read_json)
+    try:
+        return subprocess.Popen(
+            [str(cli), "serve"], cwd="/", start_new_session=True, close_fds=True,
+            env=cli_environment(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            umask=0o077)
+    except OSError:
+        raise LocalError("Failed to launch ~/.magnitude/bin/magnitude serve. " + MANUAL) from None
+
+
+def previous_start_pending(lock):
+    # A client may time out or exit before its detached server binds. Check
+    # the recorded session leader without signalling it or passing a lock FD.
+    record = os.pread(lock, 32, 0)
+    if not re.fullmatch(rb"[1-9][0-9]{0,8}", record):
+        return False
+    pid = int(record)
+    try:
+        return os.getsid(pid) == pid
+    except ProcessLookupError:
+        return False
+
+
+def ensure_ready(read_json, deadline):
+    status = health(read_json, deadline)
+    if status == "ready":
+        return
+    lock = None
+    child = None
+    try:
+        if status == "unreachable":
+            if sandboxed():
+                raise LocalError("Magnitude is unavailable inside agent-sandbox. " + MANUAL)
+            directory = Path.home() / ".magnitude"
+            cli = directory / "bin/magnitude"
+            if not cli.is_absolute() or not cli.is_file() or not os.access(cli, os.X_OK):
+                raise LocalError("Missing or non-executable ~/.magnitude/bin/magnitude. Check the CLI installation.")
+            lock = os.open(directory / ".agent-tools-serve.lock",
+                           os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+            info = os.fstat(lock)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+                raise LocalError("Unsafe Magnitude startup lock. " + MANUAL)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # Another launcher owns this attempt. Only observe readiness.
+                pass
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining > 0 and not previous_start_pending(lock) and refused(min(1, remaining)):
+                    child = start_server(cli, read_json)
+                    os.ftruncate(lock, 0)
+                    os.write(lock, str(child.pid).encode("ascii"))
+        while time.monotonic() < deadline:
+            time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+            status = health(read_json, deadline)
+            if status == "ready":
+                if child is not None:
+                    os.ftruncate(lock, 0)
+                return
+            if child is not None and child.poll() is not None:
+                os.ftruncate(lock, 0)
+                raise LocalError(f"Magnitude serve exited before readiness (status {child.returncode}). " + MANUAL)
+        raise LocalError(f"Timed out after {START_TIMEOUT}s waiting for Magnitude on port 10100. "
+                         "Check the listener or retry once initialization finishes.")
+    except OSError:
+        raise LocalError("Cannot check the loopback port or lock Magnitude startup. " + MANUAL) from None
+    finally:
+        if lock is not None:
+            os.close(lock)
 
 
 def rows(doc, field):
@@ -88,13 +288,16 @@ def rows(doc, field):
     return result
 
 
-def select(metadata, inventory, default):
+def select(metadata, inventory, default, *, retry_lag=False):
     models = rows(metadata, "data")
-    active = []
     if inventory is not None:
+        active = []
         eligible = set()
-        if inventory.get("initializing", False) is not False:
-            raise LocalError("Magnitude is initializing. Wait and retry.")
+        assessed = set()
+        assessing = False
+        initializing = inventory.get("initializing", False)
+        if type(initializing) is not bool:
+            raise LocalError("Invalid Magnitude initialization state.")
         for key, item in rows(inventory, "models").items():
             acquisition = item.get("acquisitionState")
             if not isinstance(acquisition, dict) or not isinstance(acquisition.get("_tag"), str):
@@ -111,12 +314,36 @@ def select(metadata, inventory, default):
                 active.append(key)
             elif tag not in ("Stopped", "Unloaded"):
                 raise LocalError("Unknown Magnitude residency. Check magnitude models list --json and retry.")
+            if "servingState" in item:
+                serving = item["servingState"]
+                if not isinstance(serving, dict) or not isinstance(serving.get("_tag"), str):
+                    raise LocalError("Invalid Magnitude serving state.")
+                if serving["_tag"] == "Assessing":
+                    assessing = True
+                elif serving["_tag"] == "Assessed":
+                    assessed.add(key)
             eligible.add(key)
-        if len(active) > 1 or (active and active[0] not in models):
-            raise LocalError("Ambiguous or missing active Magnitude model. Load one model and retry.")
+        if len(active) > 1:
+            raise LocalError("Ambiguous active Magnitude models. Load one model and retry.")
         models = {key: item for key, item in models.items() if key in eligible}
-    if active:
-        return models[active[0]]
+        # An assessed model may appear in the API slightly later, or
+        # never be servable. Allow a short publication delay only.
+        missing = assessed - models.keys()
+        if active:
+            missing.intersection_update(active)
+        if initializing or assessing or (retry_lag and missing):
+            # Incomplete publication is retryable. Invalid metadata is not.
+            for advertised in models.values():
+                capabilities(advertised)
+            if initializing:
+                raise ModelsPending("Magnitude is initializing. Wait and retry.")
+            if assessing:
+                raise ModelsPending("Magnitude is assessing installed models. Wait and retry.")
+            raise PublicationPending("Waiting for Magnitude to publish assessed models.")
+        if active:
+            if active[0] not in models:
+                raise LocalError("API missing active Magnitude model. Load one model and retry.")
+            return models[active[0]]
     if not models:
         raise LocalError("No servable Magnitude model. Check installation and load errors in magnitude models list --json.")
     if len(models) == 1:
@@ -133,20 +360,39 @@ def names(value):
     return set(value)
 
 
-def resolve(value, runtime, read_json):
+def discover(value, read_json, *, builtin):
     parts = urlsplit(value["base_url"])
     origin = f"{parts.scheme}://{parts.netloc}"
     url = origin + "/inference/v1/models"
-    metadata = probe(["curl", "-q", "--globoff", "-fsS", "--max-time", "4",
-                      "--max-filesize", str(MAX_BYTES), "--write-out", "%{http_code}", "--", url],
-                     "/inference/v1/models", read_json)
-    inventory = None
-    # The CLI describes its own default server. Never join a different
-    # machine, protocol or port to this machine's residency.
-    if origin == "http://127.0.0.1:10100":
-        inventory = probe([str(Path.home() / ".magnitude/bin/magnitude"), "models", "list", "--json"],
-                          "~/.magnitude/bin/magnitude models list --json", read_json)
-    model = select(metadata, inventory, value["upstream_model"])
+    deadline = None
+    if builtin:
+        deadline = time.monotonic() + START_TIMEOUT
+        ensure_ready(read_json, deadline)
+    lag_retries = 3
+    while True:
+        # Read the CLI first. A pre-assessment API snapshot may already be
+        # stale by the time the CLI reports Assessed. Never join other origins.
+        inventory = None
+        if origin == ORIGIN:
+            inventory = probe([str(Path.home() / ".magnitude/bin/magnitude"), "models", "list", "--json"],
+                              "~/.magnitude/bin/magnitude models list --json", read_json, deadline)
+        metadata = probe(["curl", "-q", "--globoff", "-fsS", "--max-time", "4",
+                          "--max-filesize", str(MAX_BYTES), "--write-out", "%{http_code}", "--", url],
+                         "/inference/v1/models", read_json, deadline)
+        try:
+            return select(metadata, inventory, value["upstream_model"],
+                          retry_lag=deadline is not None and lag_retries > 0)
+        except ModelsPending as error:
+            if deadline is None:
+                raise
+            if deadline - time.monotonic() <= 0.2:
+                raise LocalError(f"Timed out waiting for Magnitude model discovery. {error}") from None
+            time.sleep(0.2)
+            if isinstance(error, PublicationPending):
+                lag_retries -= 1
+
+
+def capabilities(model):
     context = model.get("context_length")
     if type(context) is not int or not 1024 <= context <= 16_777_216:
         raise LocalError("Invalid Magnitude context_length. Check /inference/v1/models.")
@@ -157,11 +403,17 @@ def resolve(value, runtime, read_json):
     if not isinstance(architecture, dict) or not isinstance(reasoning, dict):
         raise LocalError("Invalid Magnitude model metadata. Check /inference/v1/models.")
     modalities = names(architecture.get("input_modalities", ["text"]))
-    if "text" not in modalities:
-        raise LocalError("The selected Magnitude model must support text input.")
     supported = names(reasoning.get("supported_efforts", []))
     if "supported_parameters" in model and "reasoning_effort" not in names(model["supported_parameters"]):
         supported.clear()
+    return context, modalities, supported
+
+
+def resolve(value, runtime, read_json, *, builtin):
+    model = discover(value, read_json, builtin=builtin)
+    context, modalities, supported = capabilities(model)
+    if "text" not in modalities:
+        raise LocalError("The selected Magnitude model must support text input.")
     if runtime == "claude":
         supported.discard("minimal")
     levels = [level for level in EFFORTS if level in supported]
@@ -171,8 +423,7 @@ def resolve(value, runtime, read_json):
                 modalities=[m for m in ("text", "image") if m in modalities], levels=levels)
 
 
-def codex_settings(value, home, read_json):
-    selected = resolve(value, "codex", read_json)
+def codex_settings(value, home, read_json, *, builtin):
     try:
         # A sandbox stages the selected configuration in its own base and
         # leaves the profile empty. Write only inside the selected home.
@@ -180,7 +431,7 @@ def codex_settings(value, home, read_json):
         card = tomllib.loads((home / "local.config.toml").read_text())
         config = base | card
         route = config["model_providers"]["local_llama"]["base_url"]
-        if (not isinstance(route, str) or route.rstrip("/") != value["base_url"]
+        if (not isinstance(route, str) or route.rstrip("/") != value["base_url"].rstrip("/")
                 or config["model_provider"] != "local_llama"):
             raise ValueError
         source = Path(config["model_catalog_json"])
@@ -196,11 +447,17 @@ def codex_settings(value, home, read_json):
         if (entry["slug"] != config["model"] or entry["description"] != "Local model template v1"
                 or entry["tool_mode"] != "direct"
                 or entry["shell_type"] != "unified_exec" or not entry["base_instructions"]
-                or entry["use_responses_lite"] is not False or guardian["tool_mode"] != "direct"
-                or selected["model"] == guardian["slug"]):
+                or entry["use_responses_lite"] is not False or guardian["tool_mode"] != "direct"):
             raise ValueError
         percent = entry.get("effective_context_window_percent", 95)
         if type(percent) is not int or not 1 <= percent <= 100:
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+        raise LocalError(RESYNC) from None
+    # Reject a stale route or donor before starting a background service.
+    selected = resolve(value, "codex", read_json, builtin=builtin)
+    try:
+        if selected["model"] == guardian["slug"]:
             raise ValueError
         context = selected["context"]
         compact = min(selected["compact"], context * percent // 100, context * 9 // 10)

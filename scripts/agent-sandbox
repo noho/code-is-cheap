@@ -685,8 +685,14 @@ def main():
     if runtime == "codex":
         prepare_codex_ca(route, cwd, env, denies)
     if parts.hostname in {"localhost", "127.0.0.1", "::1"}:
-        with socket.create_connection((parts.hostname, parts.port or 80), timeout=2):
-            pass
+        try:
+            with socket.create_connection((parts.hostname, parts.port or 80), timeout=2):
+                pass
+        except OSError as error:
+            if provider == "local" and helper.builtin_magnitude(route, runtime):
+                raise ValueError("Start Magnitude manually before agent-sandbox "
+                                 "(~/.magnitude/bin/magnitude serve).") from error
+            raise
     domains = [domain, *args.allow_domain]
     if runtime == "codex" and provider in {"gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max", "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna", "business"}:
         domains += ["auth.openai.com:443", "api.openai.com:443", "chatgpt.com:443"]
