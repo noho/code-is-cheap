@@ -18,6 +18,7 @@ install -m 755 "$repo_root/scripts/agent-sandbox-launch.mjs" "$agent_run_bin_dir
 install -m 755 "$repo_root/scripts/install-agent-sandbox.sh" "$agent_run_bin_dir/install-agent-sandbox.sh"
 install -m 755 "$repo_root/scripts/compose-codex-app-config.py" "$agent_run_bin_dir/compose-codex-app-config.py"
 install -m 755 "$repo_root/scripts/repair-codex-reasoning-history.py" "$agent_run_bin_dir/repair-codex-reasoning-history.py"
+install -m 644 "$repo_root/scripts/local_magnitude.py" "$agent_run_bin_dir/local_magnitude.py"
 install -m 755 "$repo_root/scripts/agent-endpoint.py" "$agent_run_bin_dir/agent-endpoint.py"
 install -m 600 "$repo_root/config/endpoints.example.json" "$agent_run_bin_dir/agent-endpoints.defaults.json.tmp.$$"
 mv "$agent_run_bin_dir/agent-endpoints.defaults.json.tmp.$$" "$agent_run_bin_dir/agent-endpoints.defaults.json"

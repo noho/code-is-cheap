@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import stat
 import shutil
+import subprocess
 from urllib.parse import urlsplit
 
 FIELDS = {"base_url", "upstream_model", "api_key"}
@@ -26,8 +27,12 @@ def unique_object(pairs):
     return result
 
 
+def invalid_constant(value):
+    raise ValueError("non-finite JSON number")
+
+
 def read_json(text):
-    return json.loads(text, object_pairs_hook=unique_object)
+    return json.loads(text, object_pairs_hook=unique_object, parse_constant=invalid_constant)
 
 
 def validate_url(url):
@@ -45,6 +50,24 @@ def validate_url(url):
     ):
         raise ValueError("invalid base URL")
     parts.port
+
+
+MAGNITUDE_PATHS = {"codex": "/inference/v1", "claude": "/inference/anthropic"}
+
+
+def magnitude_endpoint(value, runtime):
+    return urlsplit(value["base_url"]).path.rstrip("/") == MAGNITUDE_PATHS[runtime]
+
+
+def builtin_magnitude(url, runtime):
+    # Keep offline validation and legacy local routes independent of discovery.
+    if urlsplit(url).path != MAGNITUDE_PATHS[runtime]:
+        return False
+    try:
+        from local_magnitude import ORIGIN
+    except ImportError:
+        raise NativeExecError("Missing Magnitude helper. Run ./scripts/sync-agent-tools.sh.") from None
+    return url == ORIGIN + MAGNITUDE_PATHS[runtime]
 
 
 def validate_document(doc, known=None):
@@ -88,7 +111,7 @@ def validate_document(doc, known=None):
                 model, key = value["upstream_model"], value["api_key"]
                 if (
                     not isinstance(model, str)
-                    or not model
+                    or (not model and not (provider == "local" and magnitude_endpoint(value, runtime)))
                     or any(c.isspace() or c in '"\\' for c in model)
                 ):
                     raise ValueError("invalid upstream model")
@@ -206,6 +229,41 @@ class FullAccessConflict(ValueError):
     pass
 
 
+def check_custom_service(value, runtime):
+    base = value["base_url"].rstrip("/")
+    if magnitude_endpoint(value, runtime):
+        base = base.removesuffix(MAGNITUDE_PATHS[runtime])
+    elif runtime == "codex":
+        base = base.removesuffix("/v1")
+    try:
+        subprocess.run(["curl", "-q", "--globoff", "-fsS", "--max-time", "2", "--",
+                        base + "/health"], check=True, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        raise NativeExecError(f"Cannot reach local/{runtime} service. Check curl and endpoints.json.") from None
+
+
+def local_settings(value, runtime):
+    # Only launch paths depend on discovery. Sync, shim and validation are offline.
+    builtin = builtin_magnitude(value["base_url"], runtime)
+    if not builtin:
+        check_custom_service(value, runtime)
+    if not magnitude_endpoint(value, runtime):
+        if runtime == "codex":
+            return dict(model=value["upstream_model"], model_reasoning_effort="max")
+        return None
+    try:
+        from local_magnitude import LocalError, codex_settings, resolve
+    except ImportError:
+        raise NativeExecError("Missing Magnitude helper. Run ./scripts/sync-agent-tools.sh.") from None
+    try:
+        if runtime == "codex":
+            return codex_settings(value, Path(os.environ["CODEX_HOME"]), read_json, builtin=builtin)
+        return resolve(value, runtime, read_json, builtin=builtin)
+    except LocalError as error:
+        raise NativeExecError(str(error)) from None
+
+
 def launch_claude(provider, args, compact_window, max_context, api_timeout, full_access=False):
     if full_access:
         for arg in args:
@@ -214,7 +272,11 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
             if arg == "--restricted" or arg.split("=", 1)[0] in {"--settings", "--permission-mode"}:
                 raise FullAccessConflict("--full-access conflicts with custom settings/permission mode/restricted mode")
     value = connection(provider, "claude", require_key=True)
-    model = value["upstream_model"]
+    selected = local_settings(value, "claude") if provider == "local" else None
+    model = selected["model"] if selected else value["upstream_model"]
+    if selected:
+        max_context = str(selected["context"])
+        compact_window = str(selected["compact"])
     settings = {
         "ANTHROPIC_BASE_URL": value["base_url"],
         "ANTHROPIC_MODEL": model,
@@ -243,6 +305,14 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
         settings["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = max_context
     if api_timeout:
         settings["API_TIMEOUT_MS"] = api_timeout
+    if selected:
+        if selected["levels"]:
+            settings["CLAUDE_CODE_EFFORT_LEVEL"] = selected["levels"][-1]
+        else:
+            # Leaving these unset lets Claude default to high effort and
+            # adaptive thinking even on models without reasoning support.
+            settings["CLAUDE_CODE_EFFORT_LEVEL"] = "auto"
+            settings["MAX_THINKING_TOKENS"] = "0"
     # The installed helper is also directly callable: enforce the same
     # credential boundary as the shell launcher before adding selected auth.
     credential_parts = (
@@ -259,6 +329,9 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
         if not any(part in name.upper() for part in credential_parts)
         and name.upper() not in {"ANTHROPIC_CUSTOM_HEADERS", "SSH_AUTH_SOCK"}
     }
+    if selected:
+        for name in settings:
+            env.pop(name, None)
     env["ANTHROPIC_AUTH_TOKEN"] = value["api_key"]
     document = {"env": settings}
     if full_access:
@@ -279,6 +352,7 @@ def main(error_fd=None):
     for flag in ["check", "require-key", "initialize"]:
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--launch-claude")
+    parser.add_argument("--local-codex-options", action="store_true")
     parser.add_argument("--full-access", action="store_true")
     parser.add_argument("--compact-window", default="786432")
     parser.add_argument("--max-context", default="")
@@ -304,6 +378,14 @@ def main(error_fd=None):
             exec_native(command, os.environ)
         elif args.initialize:
             initialize()
+        elif args.check and (args.local_codex_options or args.launch_claude):
+            parser.error("--check cannot be combined with launch options")
+        elif args.local_codex_options:
+            # Decide startup on the literal URL before Codex normalizes slashes.
+            value = load_endpoints()["local"]["codex"]
+            options = local_settings(value, "codex")
+            for key, value in options.items():
+                print(f"{key}={json.dumps(value, ensure_ascii=False)}")
         elif args.launch_claude:
             launch_claude(
                 args.launch_claude,

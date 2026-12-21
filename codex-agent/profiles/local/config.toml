@@ -2,9 +2,9 @@
 # (~/.codex/config.toml), which owns policy and machine-local
 # runtime state. Only model deltas live here.
 
-model = "hf:magnitudedev/NemoChonk-Flash-422B-A24B-Preview-GGUF/IQ3_XXS/NemoChonk-Flash-422B-A24B-Preview-IQ3_XXS.gguf"
+# Offline catalog donor. The launchers supply the selected model and effort.
+model = "local"
 model_provider = "local_llama"
-model_reasoning_effort = "max"
 model_context_window = 262144
 model_auto_compact_token_limit = 229376
 model_catalog_json = "@HOME@/.codex/model-catalogs/local.json"

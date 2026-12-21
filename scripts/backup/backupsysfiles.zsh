@@ -65,10 +65,13 @@ function backupsysfiles() {
   cp "$HOME/.local/bin/claude-agent-run" "$backup_root/claude-agent-run"
   cp "$HOME/.local/bin/codex-agent-run" "$backup_root/codex-agent-run"
   cp -p "$HOME/.local/bin/agent-run-result.py" "$backup_root/agent-run-result.py" || return 1
-  for helper in sub-agent-preflight compose-codex-app-config.py repair-codex-reasoning-history.py agent-endpoint.py \
+  for helper in sub-agent-preflight compose-codex-app-config.py repair-codex-reasoning-history.py agent-endpoint.py local_magnitude.py \
     agent-sandbox agent-sandbox-launch.mjs install-agent-sandbox.sh; do
     if [[ -f "$HOME/.local/bin/$helper" ]]; then
-      cp -p "$HOME/.local/bin/$helper" "$backup_root/$helper"
+      cp -p "$HOME/.local/bin/$helper" "$backup_root/$helper" || return 1
+      if [[ "$helper" == local_magnitude.py ]]; then
+        chmod 644 "$backup_root/$helper" || return 1
+      fi
     else
       rm -f "$backup_root/$helper"
     fi
