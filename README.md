@@ -446,6 +446,8 @@ claude-agent-run --provider magnitude --prompt 'Reply with PONG'
 codex-agent-run --provider magnitude --sandbox read-only --prompt 'Reply with PONG'
 ```
 
+**Claude tool search.** Magnitude 0.3.48 rejects Anthropic `tool_reference` blocks, so `magnitude_claude` and `claude-agent-run --provider magnitude` default to `ENABLE_TOOL_SEARCH=false`. Preloading tool definitions can use more context. To opt in, prefix either command with `ENABLE_TOOL_SEARCH=true` or `ENABLE_TOOL_SEARCH=auto:5`.
+
 **Discovery.** Both runtimes request `/inference/v1/models` at their own configured origin. They require a valid HTTP 200 model list and never follow discovery redirects. Magnitude paths need no `/health` access. If the endpoint is unreachable, check the server, address and firewall. Initialization and model assessment retries are bounded by 30 seconds. The first inference may still wait for model loading.
 
 - With API discovery alone, one advertised model wins. For several, copy Nano’s exact `data[].id` into each runtime’s `upstream_model`. An unresolved choice stops the launch. A display name may differ from the ID.
