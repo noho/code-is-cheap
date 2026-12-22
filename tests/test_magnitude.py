@@ -424,7 +424,9 @@ else:
             captured = json.loads(self.capture.read_text())
             if runtime == 'claude':
                 settings = captured['settings']['env']
-                self.assertEqual(settings['ANTHROPIC_BASE_URL'], origin+'/inference/anthropic/')
+                base = settings['ANTHROPIC_BASE_URL']
+                self.assertEqual(base, origin+'/inference/anthropic')
+                self.assertEqual(base+'/v1/messages', origin+'/inference/anthropic/v1/messages')
                 self.assertEqual(settings['ANTHROPIC_MODEL'], MODEL)
                 self.assertEqual(settings['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '229376')
             else:
@@ -498,6 +500,20 @@ else:
         self.assertNotIn(key, result.stdout + result.stderr)
         self.assertFalse(self.capture.exists())
         self.assert_no_server_actions()
+
+    def test_http_421_reports_host_guidance_without_disclosing_request_or_response(self):
+        host, key = 'private-host.invalid', 'fixture-private-token'
+        self.configure_remote(claude='https://'+host, codex='https://'+host, key=key)
+        for runtime, body in (('codex', ''), ('claude', 'private-response '+host+' '+key)):
+            self.write_stub('curl', f"import sys\nprint({body!r}+'421', end='')\nsys.exit(22)\n")
+            done = self.run_shell(f'magnitude_{runtime} ping')
+            self.assertNotEqual(done.returncode, 0)
+            for text in ('HTTP 421', 'server IP', 'network.allowedHosts'):
+                self.assertIn(text, done.stderr)
+            for sensitive in (host, key, 'private-response'):
+                self.assertNotIn(sensitive, done.stdout + done.stderr)
+            self.assertFalse(self.capture.exists())
+            self.assert_no_server_actions()
 
     def test_retry_initializing_api_and_reject_redirects(self):
         self.configure_remote()

@@ -96,6 +96,9 @@ def probe(command, source, read_json, deadline, header=None):
             if status in (b"401", b"403"):
                 raise MagnitudeError("Magnitude denied access to /inference/v1/models. Check "
                                      "magnitude.claude.api_key. Direct Codex requires a keyless endpoint.")
+            if status == b"421":
+                raise MagnitudeError("Magnitude rejected the Host header (HTTP 421). Use the server IP "
+                                     "or check Magnitude's network.allowedHosts for this trusted hostname.")
             if status.startswith(b"3"):
                 raise MagnitudeError("Magnitude redirected /inference/v1/models. Use the final URL in endpoints.json.")
             if status == b"503":

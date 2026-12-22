@@ -203,7 +203,7 @@ def connection(provider, runtime, doc=None, require_key=False):
         )
     if provider == "magnitude" and runtime == "claude" and not result["api_key"]:
         result["api_key"] = "local"
-    if runtime == "codex":
+    if runtime == "codex" or provider == "magnitude":
         result["base_url"] = result["base_url"].rstrip("/")
     return result
 

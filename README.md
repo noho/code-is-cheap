@@ -424,6 +424,8 @@ On the same computer the defaults are `http://127.0.0.1:10100/inference/anthropi
 }
 ```
 
+If a LAN hostname returns HTTP 421 (invalid Host header), use the server IP or check that Magnitude’s `network.allowedHosts` includes that trusted hostname.
+
 **Sync on the client** from the updated checkout. You can do this while the server is offline. Reload the launchers as shown or open a fresh shell. Reopen agent sessions to load the updated skill.
 
 ```bash
