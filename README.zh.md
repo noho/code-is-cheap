@@ -423,6 +423,8 @@ claude-agent-run --provider magnitude --prompt 'Reply with PONG'
 codex-agent-run --provider magnitude --sandbox read-only --prompt 'Reply with PONG'
 ```
 
+**Claude 工具搜索。** Magnitude 0.3.48 会拒绝 Anthropic 的 `tool_reference` 内容块，因此 `magnitude_claude` 和 `claude-agent-run --provider magnitude` 默认使用 `ENABLE_TOOL_SEARCH=false`。预加载工具定义可能占用更多上下文。如需启用工具搜索，可在任一命令前加上 `ENABLE_TOOL_SEARCH=true` 或 `ENABLE_TOOL_SEARCH=auto:5`。
+
 **模型发现。** 两个运行时分别使用各自 URL 的协议、主机和端口请求 `/inference/v1/models`，要求返回 HTTP 200 和有效的模型列表。发现请求不跟随重定向，Magnitude 路径无需访问 `/health`。无法连接时请检查服务、地址和防火墙。初始化和模型评估的重试总时限为 30 秒，首次推理可能仍需等待加载模型。
 
 - 仅使用 API 时，若只返回一个模型，就选用该模型。若有多个，请将 Nano 对应的完整 `data[].id` 填入各运行时的 `upstream_model`。显示名称可能与 ID 不同。无法唯一确定时启动器会报错退出。

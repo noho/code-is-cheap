@@ -100,7 +100,7 @@ print(read_snapshot('cli', home/'inventory'))
             self.write_stub(runtime, '''import json,os,sys,tomllib
 from pathlib import Path
 args=sys.argv[1:]
-value={'argv':args}
+value={'argv':args, 'tool_search':os.environ.get('ENABLE_TOOL_SEARCH')}
 if '--settings' in args:
  value['settings']=json.loads(args[args.index('--settings')+1])
  value['auth']=os.environ.get('ANTHROPIC_AUTH_TOKEN')
@@ -355,6 +355,7 @@ else:
             self.assertEqual(captured['auth'], 'local')
             self.assertFalse(any('OUTPUT' in key for key in settings))
         else:
+            self.assertIsNone(captured['tool_search'])
             self.check_card(captured['card'])
             provider = captured['base']['model_providers']['magnitude']
             self.assertEqual(provider['base_url'], 'http://127.0.0.1:10100/inference/v1')
@@ -402,6 +403,25 @@ else:
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertEqual(done.stdout, '')
                 self.check_selection(runtime)
+
+    def test_claude_tool_search_default_and_overrides(self):
+        (self.bins/'claude-agent-run').symlink_to(ROOT/'scripts/claude-agent-run')
+        cloud = FACTORY['default']['mimo']['claude'] | dict(api_key='fixture')
+        private_doc(self.home, {'default': {'mimo': {'claude': cloud}}})
+        for provider in ('magnitude', 'mimo'):
+            default = 'false' if provider == 'magnitude' else None
+            for command in (f'{provider}_claude ping',
+                            f'claude-agent-run --provider {provider} --cwd "$HOME" --prompt ping --detail'):
+                for override in (None, 'true', 'auto:5', ''):
+                    with self.subTest(command=command, override=override):
+                        if override is None:
+                            self.env.pop('ENABLE_TOOL_SEARCH', None)
+                        else:
+                            self.env['ENABLE_TOOL_SEARCH'] = override
+                        self.launch(command)
+                        captured = json.loads(self.capture.read_text())
+                        self.assertEqual(captured['tool_search'], self.env.get('ENABLE_TOOL_SEARCH', default))
+                        self.assertNotIn('ENABLE_TOOL_SEARCH', ' '.join(captured['argv']))
 
     def configure_remote(self, claude='http://192.168.1.20:10100', codex='https://studio.lan:9443',
                          model='', key='local'):

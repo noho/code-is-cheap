@@ -326,6 +326,8 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
     if selected:
         for name in settings:
             env.pop(name, None)
+        # Magnitude 0.3.48 rejects Anthropic tool_reference blocks.
+        env.setdefault("ENABLE_TOOL_SEARCH", "false")
     env["ANTHROPIC_AUTH_TOKEN"] = value["api_key"]
     document = {"env": settings}
     if full_access:
