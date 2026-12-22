@@ -1,18 +1,18 @@
-# `codex -p local` model card. Layered over the shared-home base config
+# `codex -p magnitude` model card. Layered over the shared-home base config
 # (~/.codex/config.toml), which owns policy and machine-local
 # runtime state. Only model deltas live here.
 
 # Offline catalog donor. The launchers supply the selected model and effort.
-model = "local"
-model_provider = "local_llama"
+model = "magnitude"
+model_provider = "magnitude"
 model_context_window = 262144
 model_auto_compact_token_limit = 229376
-model_catalog_json = "@HOME@/.codex/model-catalogs/local.json"
+model_catalog_json = "@HOME@/.codex/model-catalogs/magnitude.json"
 
 # Non-GPT gateways: keep the search tool off.
 web_search = "disabled"
 
-# local-only sandbox override: no sandbox on the local model service.
+# Magnitude keeps its existing full-access policy.
 sandbox_mode = "danger-full-access"
 approval_policy = "on-request"
 approvals_reviewer = "auto_review"

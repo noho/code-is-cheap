@@ -63,7 +63,7 @@ def fixture_shim(root):
     expected=json.loads((root/'connections.json').read_text())
     opener=shim.upstream_open
     def checked_open(req,timeout):
-        assert req.full_url in {v['base_url']+'/responses' for k,v in expected.items() if k!='local'}, req.full_url
+        assert req.full_url in {v['base_url']+'/responses' for k,v in expected.items() if k!='magnitude'}, req.full_url
         parsed=urlsplit(req.full_url)
         assert parsed.hostname=='127.0.0.1' and parsed.port==int((root/'upstream-port').read_text())
         return opener(req,timeout)
@@ -245,7 +245,7 @@ class Fixture:
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         port=self.server.server_port; (self.root/'upstream-port').write_text(str(port))
         connections={k:dict(base_url=f'http://127.0.0.1:{port}/fixture/{k}/v1',upstream_model=f'fixture-wire-{k}',api_key=f'fixture-key-{k}') for k in PROFILE_IDS}
-        connections['local']=dict(base_url=f'http://127.0.0.1:{port}/fixture/local/v1',upstream_model='fixture-wire-local',api_key='')
+        connections['magnitude']=dict(base_url=f'http://127.0.0.1:{port}/inference/v1',upstream_model='fixture-wire-magnitude',api_key='')
         (self.root/'connections.json').write_text(json.dumps(connections))
         endpoint=self.root/'home/.config/agent-tools/endpoints.json'
         endpoint.write_text(json.dumps({'default':{},'override':{k:{'codex':v} for k,v in connections.items()}})); endpoint.chmod(0o600)

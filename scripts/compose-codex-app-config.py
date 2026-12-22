@@ -75,8 +75,7 @@ def main() -> int:
     ap.add_argument("--base", required=True, help="shared-home base config.toml")
     ap.add_argument("--card", required=True, help="model card to overlay")
     ap.add_argument("--out", required=True, help="destination config.toml (composed app home)")
-    ap.add_argument("--model", help="optional local connection model override")
-    ap.add_argument("--local-options", help="launcher-selected local TOML settings")
+    ap.add_argument("--magnitude-options", help="launcher-selected Magnitude TOML settings")
     args = ap.parse_args()
 
     out_path = Path(args.out)
@@ -92,14 +91,12 @@ def main() -> int:
     _, shared_sections = split_sections(shared_text)
 
     overrides = scalar_overrides(card_header)
-    if args.model is not None:
-        overrides["model"] = json.dumps(args.model)
-    if args.local_options:
-        options = tomllib.loads(args.local_options)
+    if args.magnitude_options:
+        options = tomllib.loads(args.magnitude_options)
         allowed = {"model", "model_context_window", "model_auto_compact_token_limit",
                    "model_catalog_json", "model_reasoning_effort"}
         if set(options) - allowed or not isinstance(options.get("model"), str):
-            ap.error("invalid local model options")
+            ap.error("invalid Magnitude model options")
         if "model_reasoning_effort" not in options:
             # Do not inherit another profile's effort on a non-reasoning model.
             base_header = "\n".join(line for line in base_header.splitlines()
@@ -121,7 +118,7 @@ def main() -> int:
     parts = [header.rstrip()]
     parts += [body.rstrip() for body in base_sections.values()]
     text = "\n\n".join(p for p in parts if p) + "\n"
-    if args.local_options:
+    if args.magnitude_options:
         tomllib.loads(text)
         with tempfile.NamedTemporaryFile(mode="w", dir=out_path.parent, delete=False) as f:
             tmp = Path(f.name)

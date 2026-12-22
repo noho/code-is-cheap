@@ -1,3 +1,6 @@
+# Re-sourcing after an upgrade must retire the previous public functions.
+unfunction local_claude local_codex local_codex_app 2>/dev/null || true
+
 # Runner-only pre-exec error contract. Ordinary interactive calls do not use it.
 _agent_tools_runner_contract() {
   local helper
@@ -41,7 +44,7 @@ _claude_agent_title() {
     kimi)  print -r -- "ClaudeAgent-Kimi" ;;
     glm)   print -r -- "ClaudeAgent-GLM" ;;
     glm-flash) print -r -- "ClaudeAgent-GLM-Flash" ;;
-    local) print -r -- "ClaudeAgent-Local" ;;
+    magnitude) print -r -- "ClaudeAgent-Magnitude" ;;
     hy)    print -r -- "ClaudeAgent-HY" ;;
     minimax) print -r -- "ClaudeAgent-MiniMax" ;;
     *)     return 1 ;;
@@ -60,7 +63,7 @@ _claude_agent_compact_window() {
   case "$1" in
     ds-flash|mimo|mimo-fast|mimo-flash|qwen|kimi|glm|glm-flash|hy) print -r -- "786432" ;;
     minimax)               print -r -- "524288" ;;
-    local)                 print -r -- "229376" ;;
+    magnitude)                 print -r -- "229376" ;;
     *)                     return 1 ;;
   esac
 }
@@ -68,7 +71,7 @@ _claude_agent_compact_window() {
 _claude_agent_max_context() {
   case "$1" in
     glm|glm-flash)   print -r -- "1000000" ;;
-    local) print -r -- "262144" ;;
+    magnitude) print -r -- "262144" ;;
     *)     print -r -- "" ;;
   esac
 }
@@ -97,7 +100,7 @@ _claude_agent_launch() (
   local -a claude_args=()
   _agent_tools_scrub_credentials || return 1
   helper="$(_agent_tools_connection_helper)" || return 1
-  [[ "$agent_id" == local ]] && api_timeout="3600000"
+  [[ "$agent_id" == magnitude ]] && api_timeout="3600000"
   while (( $# > 0 )); do
     case "$1" in
       --) claude_args+=("$@"); break ;;
@@ -137,7 +140,7 @@ qwen_claude()  { _claude_agent_launch qwen "$@"; }
 kimi_claude()  { _claude_agent_launch kimi "$@"; }
 glm_claude()   { _claude_agent_launch glm "$@"; }
 glm-flash_claude() { _claude_agent_launch glm-flash "$@"; }
-local_claude() { _claude_agent_launch local "$@"; }
+magnitude_claude() { _claude_agent_launch magnitude "$@"; }
 hy_claude()    { _claude_agent_launch hy "$@"; }
 minimax_claude() { _claude_agent_launch minimax "$@"; }
 
@@ -169,7 +172,7 @@ _codex_agent_title() {
     glm-flash) print -r -- "CodexAgent-GLM-Flash" ;;
     hy) print -r -- "CodexAgent-HY" ;;
     minimax)  print -r -- "CodexAgent-MiniMax" ;;
-    local)    print -r -- "CodexAgent-Local" ;;
+    magnitude)    print -r -- "CodexAgent-Magnitude" ;;
     gpt-6-astra-max) print -r -- "CodexAgent-GPT-6-Astra-Max" ;;
     gpt-6-astra-x) print -r -- "CodexAgent-GPT-6-Astra-X" ;;
     gpt-6-astra) print -r -- "CodexAgent-GPT-6-Astra" ;;
@@ -241,7 +244,7 @@ _codex_agent_require_home() {
     }
   fi
   case "$agent_id" in
-    local|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business) ;;
+    magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business) ;;
     *)
       local helper
       helper="$(_agent_tools_connection_helper)" || return 1
@@ -286,21 +289,16 @@ _codex_agent_app() (
   workspace="${workspace:A}"
   workspace_url="$(jq -rn --arg path "$workspace" '"codex://threads/new?path=\($path | @uri)"')" || return 1
 
-  local local_options
-  if [[ "$agent_id" == local ]]; then
+  local magnitude_options
+  if [[ "$agent_id" == magnitude ]]; then
     local helper digest
     helper="$(_agent_tools_connection_helper)" || return 1
-    local_options="$(CODEX_HOME="$codex_home" python3 "$helper" --local-codex-options)" || return 1
-    # Distinct desktop selections must not share a mutable composed home
-    # or an Electron instance. Keep legacy custom endpoints in their old home.
-    if [[ "$local_options" == *$'\n'model_catalog_json=* ]]; then
-      # Keep the content-addressed catalog basename and every selection
-      # option, so moving HOME does not change the desktop history directory.
-      setopt pipefail
-      digest="$(print -r -- "$local_options" |
-        sed 's|^model_catalog_json=".*/|model_catalog_json="|' | shasum -a 256)" || return 1
-      user_data="$user_data/${digest%% *}"
-    fi
+    magnitude_options="$(CODEX_HOME="$codex_home" python3 "$helper" --magnitude-codex-options)" || return 1
+    # Keep the catalog basename and selection options stable across HOME moves.
+    setopt pipefail
+    digest="$(print -r -- "$magnitude_options" |
+      sed 's|^model_catalog_json=".*/|model_catalog_json="|' | shasum -a 256)" || return 1
+    user_data="$user_data/${digest%% *}"
   fi
   mkdir -p "$user_data" || return 1
 
@@ -317,8 +315,8 @@ _codex_agent_app() (
     local app_home="$user_data/home"
     mkdir -p "$app_home" || return 1
     local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
-    if [[ "$agent_id" == local ]]; then
-      compose_args+=(--local-options "$local_options")
+    if [[ "$agent_id" == magnitude ]]; then
+      compose_args+=(--magnitude-options "$magnitude_options")
     fi
     compose-codex-app-config.py "${compose_args[@]}" || return 1
     [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
@@ -435,12 +433,12 @@ _codex_agent_launch() (
     codex_args=(-p "$agent_id")
   fi
 
-  if [[ "$agent_id" == local ]]; then
-    local local_options option
+  if [[ "$agent_id" == magnitude ]]; then
+    local magnitude_options option
     local -a overrides=()
     helper="$(_agent_tools_connection_helper)" || return 1
-    local_options="$(CODEX_HOME="$codex_home" python3 "$helper" --local-codex-options)" || return 1
-    for option in "${(@f)local_options}"; do
+    magnitude_options="$(CODEX_HOME="$codex_home" python3 "$helper" --magnitude-codex-options)" || return 1
+    for option in "${(@f)magnitude_options}"; do
       overrides+=(-c "$option")
     done
     case "${codex_args[1]:-}" in
@@ -467,7 +465,7 @@ qwen_codex()     { _codex_agent_launch qwen "$@"; }
 kimi_codex()     { _codex_agent_launch kimi "$@"; }
 glm_codex()      { _codex_agent_launch glm "$@"; }
 glm-flash_codex() { _codex_agent_launch glm-flash "$@"; }
-local_codex()    { _codex_agent_launch local "$@"; }
+magnitude_codex()    { _codex_agent_launch magnitude "$@"; }
 gpt-6-astra-x_codex() { _codex_agent_launch gpt-6-astra-x "$@"; }
 gpt-6-astra-max_codex() { _codex_agent_launch gpt-6-astra-max "$@"; }
 gpt-6-astra_codex() { _codex_agent_launch gpt-6-astra "$@"; }
@@ -488,7 +486,7 @@ qwen_codex_app()     { _codex_agent_app qwen "$@"; }
 kimi_codex_app()     { _codex_agent_app kimi "$@"; }
 glm_codex_app()      { _codex_agent_app glm "$@"; }
 glm-flash_codex_app() { _codex_agent_app glm-flash "$@"; }
-local_codex_app()    { _codex_agent_app local "$@"; }
+magnitude_codex_app()    { _codex_agent_app magnitude "$@"; }
 gpt-6-astra-x_codex_app() { _codex_agent_app gpt-6-astra-x "$@"; }
 gpt-6-astra-max_codex_app() { _codex_agent_app gpt-6-astra-max "$@"; }
 gpt-6-astra_codex_app() { _codex_agent_app gpt-6-astra "$@"; }

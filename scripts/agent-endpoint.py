@@ -5,10 +5,10 @@ import argparse
 import copy
 import json
 import os
-from pathlib import Path
-import stat
+import re
 import shutil
-import subprocess
+import stat
+from pathlib import Path
 from urllib.parse import urlsplit
 
 FIELDS = {"base_url", "upstream_model", "api_key"}
@@ -55,19 +55,27 @@ def validate_url(url):
 MAGNITUDE_PATHS = {"codex": "/inference/v1", "claude": "/inference/anthropic"}
 
 
-def magnitude_endpoint(value, runtime):
-    return urlsplit(value["base_url"]).path.rstrip("/") == MAGNITUDE_PATHS[runtime]
+class MagnitudeConfigError(ValueError):
+    """Safe to display. Never include a URL, model or key from the file."""
 
 
-def builtin_magnitude(url, runtime):
-    # Keep offline validation and legacy local routes independent of discovery.
-    if urlsplit(url).path != MAGNITUDE_PATHS[runtime]:
-        return False
+def validate_magnitude_url(url, runtime):
+    path = MAGNITUDE_PATHS[runtime]
     try:
-        from local_magnitude import ORIGIN
-    except ImportError:
-        raise NativeExecError("Missing Magnitude helper. Run ./scripts/sync-agent-tools.sh.") from None
-    return url == ORIGIN + MAGNITUDE_PATHS[runtime]
+        validate_url(url)
+        parts = urlsplit(url)
+        # Reject ambiguous authorities, including empty ports and characters
+        # that curl and native URL parsers may interpret differently.
+        if (parts.path not in (path, path + "/") or parts.port == 0
+                or not re.fullmatch(r"(?:[A-Za-z0-9_.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?", parts.netloc)
+                or not parts.hostname.strip(".-") or "?" in url or "#" in url
+                or not url.isprintable()):
+            raise ValueError
+    except ValueError:
+        raise MagnitudeConfigError(
+            f"Invalid magnitude.{runtime}.base_url in endpoints.json. "
+            f"Use http(s)://host[:port]{path} without credentials, query or fragment."
+        ) from None
 
 
 def validate_document(doc, known=None):
@@ -107,21 +115,24 @@ def validate_document(doc, known=None):
                     raise ValueError(
                         "connection requires base_url, upstream_model and api_key together"
                     )
-                validate_url(value["base_url"])
+                if provider == "magnitude":
+                    validate_magnitude_url(value["base_url"], runtime)
+                else:
+                    validate_url(value["base_url"])
                 model, key = value["upstream_model"], value["api_key"]
                 if (
                     not isinstance(model, str)
-                    or (not model and not (provider == "local" and magnitude_endpoint(value, runtime)))
+                    or (not model and provider != "magnitude")
                     or any(c.isspace() or c in '"\\' for c in model)
                 ):
                     raise ValueError("invalid upstream model")
                 if not isinstance(key, str) or any(c in key for c in "\r\n\0"):
                     raise ValueError("invalid API key")
-                if section == "override" and provider != "local" and not key.strip():
+                if section == "override" and provider != "magnitude" and not key.strip():
                     raise ValueError("cloud override requires its own API key")
-                if provider == "local" and runtime == "codex" and key:
-                    raise ValueError(
-                        "direct local Codex connection does not support an API key"
+                if provider == "magnitude" and runtime == "codex" and key:
+                    raise MagnitudeConfigError(
+                        "Leave magnitude.codex.api_key empty. Direct Codex requires a keyless endpoint."
                     )
     return active
 
@@ -132,12 +143,12 @@ def factory_document():
         path = Path(__file__).resolve().parents[1] / "config/endpoints.example.json"
     doc = read_json(path.read_text())
     validate_document(doc)
-    if doc.get("override") or not doc["default"]:
+    if doc.get("override") or not doc["default"] or "local" in doc["default"]:
         raise ValueError("invalid project defaults")
     if any(
-        value["api_key"] and provider != "local"
+        value["api_key"] and (provider, runtime, value["api_key"]) != ("magnitude", "claude", "local")
         for provider, runtimes in doc["default"].items()
-        for value in runtimes.values()
+        for runtime, value in runtimes.items()
     ):
         raise ValueError("project defaults cannot contain credentials")
     return doc
@@ -172,6 +183,8 @@ def load_endpoints():
                     continue
                 result[provider].update(copy.deepcopy(runtimes))
         return result
+    except MagnitudeConfigError:
+        raise
     except (OSError, ValueError, TypeError):
         raise ValueError(
             "Cannot load private connection settings; check JSON schema, mode 600 and project defaults"
@@ -184,10 +197,12 @@ def connection(provider, runtime, doc=None, require_key=False):
         result = dict(doc[provider][runtime])
     except KeyError:
         raise ValueError("unknown provider/runtime") from None
-    if require_key and provider != "local" and not result["api_key"].strip():
+    if require_key and provider != "magnitude" and not result["api_key"].strip():
         raise ValueError(
             "Selected connection has no API key; fill its api_key in endpoints.json"
         )
+    if provider == "magnitude" and runtime == "claude" and not result["api_key"]:
+        result["api_key"] = "local"
     if runtime == "codex":
         result["base_url"] = result["base_url"].rstrip("/")
     return result
@@ -229,38 +244,17 @@ class FullAccessConflict(ValueError):
     pass
 
 
-def check_custom_service(value, runtime):
-    base = value["base_url"].rstrip("/")
-    if magnitude_endpoint(value, runtime):
-        base = base.removesuffix(MAGNITUDE_PATHS[runtime])
-    elif runtime == "codex":
-        base = base.removesuffix("/v1")
-    try:
-        subprocess.run(["curl", "-q", "--globoff", "-fsS", "--max-time", "2", "--",
-                        base + "/health"], check=True, stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        raise NativeExecError(f"Cannot reach local/{runtime} service. Check curl and endpoints.json.") from None
-
-
-def local_settings(value, runtime):
+def magnitude_settings(value, runtime):
     # Only launch paths depend on discovery. Sync, shim and validation are offline.
-    builtin = builtin_magnitude(value["base_url"], runtime)
-    if not builtin:
-        check_custom_service(value, runtime)
-    if not magnitude_endpoint(value, runtime):
-        if runtime == "codex":
-            return dict(model=value["upstream_model"], model_reasoning_effort="max")
-        return None
     try:
-        from local_magnitude import LocalError, codex_settings, resolve
+        from magnitude_discovery import MagnitudeError, codex_settings, resolve
     except ImportError:
         raise NativeExecError("Missing Magnitude helper. Run ./scripts/sync-agent-tools.sh.") from None
     try:
         if runtime == "codex":
-            return codex_settings(value, Path(os.environ["CODEX_HOME"]), read_json, builtin=builtin)
-        return resolve(value, runtime, read_json, builtin=builtin)
-    except LocalError as error:
+            return codex_settings(value, Path(os.environ["CODEX_HOME"]), read_json)
+        return resolve(value, runtime, read_json)
+    except MagnitudeError as error:
         raise NativeExecError(str(error)) from None
 
 
@@ -272,7 +266,7 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
             if arg == "--restricted" or arg.split("=", 1)[0] in {"--settings", "--permission-mode"}:
                 raise FullAccessConflict("--full-access conflicts with custom settings/permission mode/restricted mode")
     value = connection(provider, "claude", require_key=True)
-    selected = local_settings(value, "claude") if provider == "local" else None
+    selected = magnitude_settings(value, "claude") if provider == "magnitude" else None
     model = selected["model"] if selected else value["upstream_model"]
     if selected:
         max_context = str(selected["context"])
@@ -352,7 +346,7 @@ def main(error_fd=None):
     for flag in ["check", "require-key", "initialize"]:
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--launch-claude")
-    parser.add_argument("--local-codex-options", action="store_true")
+    parser.add_argument("--magnitude-codex-options", action="store_true")
     parser.add_argument("--full-access", action="store_true")
     parser.add_argument("--compact-window", default="786432")
     parser.add_argument("--max-context", default="")
@@ -378,12 +372,11 @@ def main(error_fd=None):
             exec_native(command, os.environ)
         elif args.initialize:
             initialize()
-        elif args.check and (args.local_codex_options or args.launch_claude):
+        elif args.check and (args.magnitude_codex_options or args.launch_claude):
             parser.error("--check cannot be combined with launch options")
-        elif args.local_codex_options:
-            # Decide startup on the literal URL before Codex normalizes slashes.
-            value = load_endpoints()["local"]["codex"]
-            options = local_settings(value, "codex")
+        elif args.magnitude_codex_options:
+            value = connection("magnitude", "codex")
+            options = magnitude_settings(value, "codex")
             for key, value in options.items():
                 print(f"{key}={json.dumps(value, ensure_ascii=False)}")
         elif args.launch_claude:
@@ -405,7 +398,7 @@ def main(error_fd=None):
             )
             if not args.check:
                 print(value[args.field])
-    except NativeExecError as error:
+    except (NativeExecError, MagnitudeConfigError) as error:
         parser.exit(1, str(error) + "\n")
     except FullAccessConflict as error:
         parser.exit(2, str(error) + "\n")

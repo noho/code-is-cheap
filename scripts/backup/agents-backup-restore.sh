@@ -124,7 +124,7 @@ backup_environment() {
     ".config/zsh/agent-tools.local.zsh"
     ".config/agent-tools/endpoints.json"
     ".local/bin/agent-endpoint.py"
-    ".local/bin/local_magnitude.py"
+    ".local/bin/magnitude_discovery.py"
     ".local/bin/agent-endpoints.defaults.json"
     ".tmux.conf"
     ".local/bin/sub-agent-preflight"
@@ -373,7 +373,7 @@ relocate_configuration() {
 
   for config_file in "$HOME/.codex/config.toml" "$HOME/.codex/"*.config.toml \
     "$HOME/.codex-agent/app-data/"*/home/config.toml \
-    "$HOME/.codex-agent/app-data/local/"*/home/config.toml; do
+    "$HOME/.codex-agent/app-data/magnitude/"*/home/config.toml; do
     relocate_file "$config_file" "$old_home" "$HOME"
   done
 
@@ -414,7 +414,7 @@ restore_environment() {
     ".config/zsh/agent-tools.local.zsh"
     ".config/agent-tools/endpoints.json"
     ".local/bin/agent-endpoint.py"
-    ".local/bin/local_magnitude.py"
+    ".local/bin/magnitude_discovery.py"
     ".local/bin/agent-endpoints.defaults.json"
     ".tmux.conf"
     ".local/bin/sub-agent-preflight"
@@ -528,7 +528,7 @@ restore_environment() {
     chmod 600 "$HOME/.config/zsh/agent-tools.local.zsh"
   fi
   for relative_path in "${restore_paths[@]}"; do
-    if [[ "$relative_path" == ".local/bin/local_magnitude.py" && -f "$HOME/$relative_path" && ! -L "$HOME/$relative_path" ]]; then
+    if [[ "$relative_path" == ".local/bin/magnitude_discovery.py" && -f "$HOME/$relative_path" && ! -L "$HOME/$relative_path" ]]; then
       chmod 644 "$HOME/$relative_path"
     fi
   done
