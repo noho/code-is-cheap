@@ -655,11 +655,14 @@ class CodexCATests(unittest.TestCase):
             self.prepare(env, route='http://example.com/v1')
         self.assertEqual(env, before)
 
-    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, local=False):
+    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, magnitude=False):
         home = self.root/'home'; config = home/'.codex'; config.mkdir(parents=True, exist_ok=True)
         (config/'config.toml').write_text('model = "synthetic-model"\nmodel_provider = "mock"\n[model_providers.mock]\nname = "mock"\nbase_url = "'+route+'"\nrequires_openai_auth = false\n')
         (config/'gpt-6-sol.config.toml').write_text('')
-        provider = 'local' if local else subscription or 'gpt-6-sol'
+        provider = 'magnitude' if magnitude else subscription or 'gpt-6-sol'
+        if magnitude and runtime == 'codex':
+            (config/'magnitude.config.toml').write_text('model_provider = "magnitude"\n')
+            (config/'config.toml').write_text((config/'config.toml').read_text().replace('mock', 'magnitude'))
         if subscription:
             (config/'config.toml').write_text('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\n')
             shutil.copyfile(ROOT/f'codex-agent/profiles/{provider}/config.toml', config/f'{provider}.config.toml')
@@ -676,9 +679,6 @@ class CodexCATests(unittest.TestCase):
         helper = unittest.mock.Mock()
         helper.user_path.return_value = self.root/'absent-endpoints.json'
         helper.connection.return_value = {'base_url':route}
-        if local:
-            helper.magnitude_endpoint = sandbox.connection_helper().magnitude_endpoint
-            helper.builtin_magnitude = sandbox.connection_helper().builtin_magnitude
         if subscription:
             helper.connection.side_effect = AssertionError('subscription must not query a gateway key')
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -713,18 +713,47 @@ class CodexCATests(unittest.TestCase):
             helper.connection.assert_not_called()
         return code, stdout.getvalue(), stderr.getvalue(), execute
 
-    def test_local_check_requires_discovery_helper_only_on_magnitude_path(self):
-        module = ROOT/'scripts/local_magnitude.py'
-        for path, expected in [('/inference/anthropic', 1), ('/custom', 0)]:
-            code, out, err, execute = self.run_main({}, check=True, runtime='claude',
-                local=True, route='http://127.0.0.1:10100'+path, denies=[module])
-            self.assertEqual(code, expected, err)
-            if expected:
-                self.assertIn('required setup input is denied', err)
-                self.assertIn(str(module), err)
-            else:
-                self.assertEqual(out, 'setup_status=ok\n')
-            execute.assert_not_called()
+    def test_magnitude_check_requires_discovery_helper(self):
+        module = ROOT/'scripts/magnitude_discovery.py'
+        code, out, err, execute = self.run_main({}, check=True, runtime='claude',
+            magnitude=True, route='https://studio.lan/inference/anthropic', denies=[module])
+        self.assertEqual(code, 1)
+        self.assertIn('required setup input is denied', err)
+        self.assertIn(str(module), err)
+        execute.assert_not_called()
+
+    def test_magnitude_sandbox_rejects_stale_registry_before_staging(self):
+        selected = dict(model_provider='magnitude', model_providers={
+            'magnitude': {'base_url': 'https://old.lan/inference/v1'}})
+        with unittest.mock.patch.object(sandbox, 'codex_documents', return_value=(self.root, selected)):
+            with self.assertRaisesRegex(ValueError, 'sync-codex-agent.sh'):
+                sandbox.prepare_codex('magnitude', self.root, [], 'https://studio.lan/inference/v1')
+        self.assertFalse((self.root/'codex').exists())
+
+    def test_magnitude_sandbox_selects_only_configured_host_and_rejects_local(self):
+        for runtime, path in [('claude', '/inference/anthropic'), ('codex', '/inference/v1')]:
+            with unittest.mock.patch.object(shutil, 'which', return_value='fixture'):
+                with self.assertRaisesRegex(ValueError, 'unsupported provider: local'):
+                    sandbox.parse_runner([runtime+'-agent-run', '--provider', 'local', '--prompt', 'test'], self.cwd)
+            route = 'https://studio.lan:9443'+path
+            for check in (True, False):
+                code, out, err, execute = self.run_main({}, check=check, runtime=runtime,
+                                                       magnitude=True, route=route)
+                self.assertEqual(code, 0, err)
+                if check:
+                    execute.assert_not_called()
+                    continue
+                env = execute.call_args.args[2]
+                home = Path(env['CLAUDE_CONFIG_DIR' if runtime == 'claude' else 'AGENT_SANDBOX_CODEX_HOME'])
+                settings = json.loads((home.parent/'srt.json').read_text())
+                self.assertEqual(settings['network']['allowedDomains'], ['studio.lan:9443'])
+                command = json.loads((home.parent/'boundary.json').read_text())['command']
+                self.assertEqual(command[command.index('--provider')+1], 'magnitude')
+                if runtime == 'codex':
+                    config = sandbox.tomllib.loads((home/'config.toml').read_text())
+                    self.assertEqual(config['model_provider'], 'magnitude')
+                    self.assertEqual(config['model_providers']['magnitude']['base_url'], route)
+                    self.assertFalse((home/'auth.json').exists())
 
     def test_stopped_magnitude_requires_manual_start_before_sandbox(self):
         route = 'http://127.0.0.1:10100/inference/anthropic'
@@ -733,11 +762,11 @@ class CodexCATests(unittest.TestCase):
              unittest.mock.patch.object(sandbox.socket, 'create_connection',
                                        side_effect=ConnectionRefusedError) as connect:
             code, out, err, execute = self.run_main({}, check=True, runtime='claude',
-                                                   local=True, route=route)
+                                                   magnitude=True, route=route)
             self.assertEqual(code, 0, err)
             connect.assert_not_called()
             code, out, err, execute = self.run_main({}, check=False, runtime='claude',
-                                                   local=True, route=route)
+                                                   magnitude=True, route=route)
             self.assertEqual(code, 1)
             self.assertIn('Start Magnitude manually', err)
             connect.assert_called_once_with(('127.0.0.1', 10100), timeout=2)

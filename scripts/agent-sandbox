@@ -216,6 +216,8 @@ def parse_runner(command, cwd):
             raise ValueError(f"unsupported isolation runner argument: {option}; no native passthrough, resume or persist")
     if not values.get("--provider"):
         raise ValueError("runner --provider is required")
+    if values["--provider"] == "local":
+        raise ValueError("unsupported provider: local. Use --provider magnitude for Magnitude.")
     if ("--prompt" in values) == ("--prompt-file" in values):
         raise ValueError("isolation requires exactly one --prompt or --prompt-file")
     if values.get("--prompt-file") == "-" or values.get("--prompt") == "":
@@ -343,11 +345,14 @@ def write_boundary(runtime, provider, cwd, denies):
     return [str(cwd)], blocked
 
 
-def prepare_codex(provider, state, denies):
+def prepare_codex(provider, state, denies, magnitude_url=None):
     source, selected = codex_documents(provider, denies)
     config = {k: v for k, v in selected.items() if k in MODEL_KEYS}
     provider_id = config.get("model_provider", "openai")
     provider_doc = selected.get("model_providers", {}).get(provider_id)
+    if provider == "magnitude" and (provider_id != "magnitude" or not provider_doc
+                                     or provider_doc.get("base_url") != magnitude_url):
+        raise ValueError("Stale Magnitude profile or endpoint. Run ./scripts/sync-codex-agent.sh.")
     if provider_doc is not None:
         config["model_providers"] = {provider_id: provider_doc}
     config.update(sandbox_mode="danger-full-access", approval_policy="never", web_search="disabled",
@@ -650,8 +655,9 @@ def main():
     provider = options["--provider"]
     if runtime == "claude" or provider not in {"gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max", "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna", "business"}:
         connection = helper.connection(provider, runtime, require_key=True)
-        if provider == "local" and helper.magnitude_endpoint(connection, runtime):
-            require_readable(Path(__file__).resolve().with_name("local_magnitude.py"), denies)
+        if provider == "magnitude":
+            require_readable(Path(__file__).resolve().with_name("magnitude_discovery.py"), denies)
+    magnitude_url = connection["base_url"] if provider == "magnitude" else None
     write_roots, original_write_denies = write_boundary(runtime, provider, cwd, denies)
     validate_result_contract(options, command, write_roots, original_write_denies, denies)
     for path in outputs:
@@ -661,7 +667,7 @@ def main():
     if args.check:
         if runtime == "codex":
             with tempfile.TemporaryDirectory(prefix="agent-sandbox-check.") as directory:
-                _, route = prepare_codex(provider, Path(directory), denies)
+                _, route = prepare_codex(provider, Path(directory), denies, magnitude_url)
                 host_port(route)
                 prepare_codex_ca(route, cwd, env, denies)
         else:
@@ -674,7 +680,7 @@ def main():
     (state / "tmp").mkdir()
     env["AGENT_SANDBOX_ENDPOINT_HELPER"] = str(Path(__file__).resolve().with_name("agent-endpoint.py"))
     if runtime == "codex":
-        home, route = prepare_codex(provider, state, denies)
+        home, route = prepare_codex(provider, state, denies, magnitude_url)
         env["AGENT_SANDBOX_CODEX_HOME"] = str(home)
     else:
         route = connection["base_url"]
@@ -685,13 +691,14 @@ def main():
     if runtime == "codex":
         prepare_codex_ca(route, cwd, env, denies)
     if parts.hostname in {"localhost", "127.0.0.1", "::1"}:
+        port = parts.port or (443 if parts.scheme == "https" else 80)
         try:
-            with socket.create_connection((parts.hostname, parts.port or 80), timeout=2):
+            with socket.create_connection((parts.hostname, port), timeout=2):
                 pass
         except OSError as error:
-            if provider == "local" and helper.builtin_magnitude(route, runtime):
-                raise ValueError("Start Magnitude manually before agent-sandbox "
-                                 "(~/.magnitude/bin/magnitude serve).") from error
+            if provider == "magnitude":
+                raise ValueError("Start Magnitude manually on the server and check the "
+                                 "endpoint or tunnel before running agent-sandbox.") from error
             raise
     domains = [domain, *args.allow_domain]
     if runtime == "codex" and provider in {"gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max", "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna", "business"}:

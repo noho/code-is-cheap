@@ -80,7 +80,7 @@ def conn(
 def stage_helper(bins):
     bins.mkdir(parents=True, exist_ok=True)
     shutil.copy2(HELPER, bins / HELPER.name)
-    shutil.copy2(ROOT / "scripts/local_magnitude.py", bins)
+    shutil.copy2(ROOT / "scripts/magnitude_discovery.py", bins)
     shutil.copyfile(
         ROOT / "config/endpoints.example.json", bins / "agent-endpoints.defaults.json"
     )
@@ -426,13 +426,13 @@ class EndpointTests(unittest.TestCase):
                 )
         with self.assertRaises(ValueError):
             module.validate_document(
-                {"default": {}, "override": {"local": {"codex": conn()}}},
+                {"default": {}, "override": {"magnitude": {"codex": conn()}}},
                 FACTORY["default"],
             )
         self.assertEqual(module.validate_document(
-            {"default": {}, "override": {"local": {"saved": conn()}}},
+            {"default": {}, "override": {"magnitude": {"saved": conn()}}},
             FACTORY["default"],
-        )["override"], {"local": {}})
+        )["override"], {"magnitude": {}})
         for section in ("default", "override"):
             for runtimes in ({}, {"codex-bak": conn(key="")}):
                 with self.subTest(factory_section=section, runtimes=runtimes), \
@@ -1121,69 +1121,6 @@ class EndpointTests(unittest.TestCase):
             for thread in threads:
                 thread.join()
 
-    def test_local_codex_model_reaches_cli_and_app_composer(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            bins = home / "bin"
-            stage_helper(bins)
-            capture = home / "codex-args"
-            stub = bins / "codex"
-            stub.write_text(
-                '#!/bin/sh\nprintf "%s\\n" "$@" > ' + shlex.quote(str(capture)) + "\n"
-            )
-            stub.chmod(0o755)
-            curl = bins / "curl"
-            curl.write_text("#!/bin/sh\nexit 0\n")
-            curl.chmod(0o755)
-            card = home / ".codex/local.config.toml"
-            card.parent.mkdir()
-            card.write_text('model="qwen3.8-27b-local"\nmodel_provider="local_llama"\n')
-            doc = copy.deepcopy(FACTORY)
-            doc["default"]["local"]["codex"]["base_url"] = "http://127.0.0.1:8080/v1"
-            doc["default"]["local"]["codex"]["upstream_model"] = "local/selected-model"
-            private_doc(home, doc)
-            env = fixture_env(HOME=temp, PATH=str(bins) + ":" + os.environ["PATH"])
-            result = subprocess.run(
-                [
-                    "zsh",
-                    "-f",
-                    "-c",
-                    'source "$1"; local_codex exec ping',
-                    "_",
-                    str(ROOT / "scripts/agent-tools.zsh"),
-                ],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(
-                capture.read_text().splitlines(),
-                ["exec", "-c", 'model="local/selected-model"', "-c", 'model_reasoning_effort="max"', "-p", "local", "ping"],
-            )
-            base = home / ".codex/config.toml"
-            base.write_text('model="gpt-6-sol"\n')
-            out = home / "app.toml"
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(ROOT / "scripts/compose-codex-app-config.py"),
-                    "--base",
-                    str(base),
-                    "--card",
-                    str(card),
-                    "--out",
-                    str(out),
-                    "--model",
-                    "local/selected-model",
-                ],
-                env=env,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('model = "local/selected-model"', out.read_text())
-
     def test_manual_skill_sync_reuses_installed_validator_environment(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
@@ -1209,55 +1146,6 @@ class EndpointTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(marker.exists())
-
-    def test_local_health_uses_the_selected_runtime_endpoint(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            bins = home / "bin"
-            stage_helper(bins)
-            marker = home / "health-url"
-            (home / ".codex").mkdir()
-            (home / ".codex/local.config.toml").touch()
-            for client in ("codex", "claude"):
-                (bins / client).write_text("#!/bin/sh\nexit 0\n")
-                (bins / client).chmod(0o755)
-            curl = bins / "curl"
-            curl.write_text(
-                '#!/bin/sh\nfor arg in "$@"; do last="$arg"; done\nprintf "%s" "$last" > '
-                + shlex.quote(str(marker))
-                + "\n"
-            )
-            curl.chmod(0o755)
-            doc = copy.deepcopy(FACTORY)
-            for value in doc["default"]["local"].values():
-                value["upstream_model"] = "legacy-model"
-            doc["default"]["local"]["claude"]["base_url"] = "http://127.0.0.1:8090"
-            doc["default"]["local"]["codex"]["base_url"] = "http://127.0.0.1:8091/v1"
-            private_doc(home, doc)
-            env = os.environ | {
-                "HOME": temp,
-                "PATH": str(bins) + ":" + os.environ["PATH"],
-            }
-            for runtime, expected in [
-                ("claude", "http://127.0.0.1:8090/health"),
-                ("codex", "http://127.0.0.1:8091/health"),
-            ]:
-                result = subprocess.run(
-                    [
-                        "zsh",
-                        "-f",
-                        "-c",
-                        'source "$1"; "local_$2" ping',
-                        "_",
-                        str(ROOT / "scripts/agent-tools.zsh"),
-                        runtime,
-                    ],
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(marker.read_text(), expected)
 
     def test_malformed_route_shapes_exit_without_traceback(self):
         for doc in [

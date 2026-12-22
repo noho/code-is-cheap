@@ -169,9 +169,9 @@ bash install-code-is-cheap.sh
 
 编辑初始化文件时保留已有的 `default`，只添加 override；上面的空块仅为缩短示例。Codex 的 `base_url` 是完整 Responses API base URL，不含 `/responses`；Claude 使用 Anthropic API base URL，不含 `/v1/messages`，准确传递 `upstream_model`，不额外追加 `[1m]`。两者沿用现有 Bearer 鉴权方式。不转换 API 协议，网关必须支持对应 API/模型以及流式响应、工具调用。保留现有 profile 的上下文限制和 catalog 元数据，切换前需确认网关支持这些能力。
 
-Claude 启动时读取一份连接快照，只将选定 token 交给 Claude 进程，不放进 argv/settings JSON。Codex 云端保留逻辑模型卡/catalog 和 loopback provider ID；shim 每次请求读取一致的 URL/模型/key 快照，将普通逻辑模型和 `codex-auto-review` 映射到配置的上游模型，并自行添加选定 Bearer token。普通流式请求不会被缓冲，guardian 的重试行为单独保留。拒绝上游重定向，避免向其他地址转发 key。云端连接修改后下一次请求直接生效，无需 sync 或重启服务，App 会话也适用。
+对于云端 provider，Claude 启动时读取一份连接快照，只将选定 token 交给 Claude 进程，不放进 argv/settings JSON。Codex 云端保留逻辑模型卡/catalog 和 loopback provider ID；shim 每次请求读取一致的 URL/模型/key 快照，将普通逻辑模型和 `codex-auto-review` 映射到配置的上游模型，并自行添加选定 Bearer token。普通流式请求不会被缓冲，guardian 的重试行为单独保留。拒绝上游重定向，避免向其他地址转发 key。云端连接修改后下一次请求直接生效，无需 sync 或重启服务，App 会话也适用。
 
-`local.codex` 仍直接连接且不鉴权，`api_key` 必须为空；修改 URL 后需运行 `sync-codex-agent.sh`，模型在 CLI/App 启动时应用。`local.claude` 使用配置中的 URL 和 token，并按[本地模型设置](#本地模型设置)选择模型，初始 token 为 `local`。GPT/business 继续使用原有账号登录和模型卡。网关 API key 不写入 provider registry、catalog、App 配置或服务 plist；账号登录仍使用 Codex 的 auth 文件。仍清理继承的凭据环境变量；`600` 权限不隔离同用户运行的其他进程对文件的访问。
+`magnitude.codex` 仍直接连接且不鉴权，`api_key` 必须为空；修改 URL 后需运行 `sync-codex-agent.sh`，模型在 CLI/App 启动时应用。`magnitude.claude` 使用配置中的 URL 和 token，并按[Magnitude 设置](#magnitude-设置)选择模型，初始 token 为 `local`。GPT/business 继续使用原有账号登录和模型卡。网关 API key 不写入 provider registry、catalog、App 配置或服务 plist；账号登录仍使用 Codex 的 auth 文件。仍清理继承的凭据环境变量；`600` 权限不隔离同用户运行的其他进程对文件的访问。
 
 ## 可选任务禁读边界（macOS）
 
@@ -264,11 +264,11 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 
 ## 准备 Agent 环境
 
-如果已成功运行 `install.sh`，可跳过本节的手动部署步骤：安装器已部署 launcher/runner、模型卡并配置 shell 加载入口。仍需按上一节填写 API key 和可选的自定义 URL，并执行 `source ~/.zshrc`（或打开新 shell）以加载启动函数；另需重新打开 Agent 会话以加载 skills。使用可选的 `business` 或本地模型时，仍需自行准备对应账号 home 或本地服务。下面的步骤用于手动安装或后续更新。
+如果已成功运行 `install.sh`，可跳过本节的手动部署步骤：安装器已部署 launcher/runner、模型卡并配置 shell 加载入口。仍需按上一节填写 API key 和可选的自定义 URL，并执行 `source ~/.zshrc`（或打开新 shell）以加载启动函数；另需重新打开 Agent 会话以加载 skills。使用可选的 `business` 或 Magnitude 时，仍需自行准备对应账号 home 或推理服务。下面的步骤用于手动安装或后续更新。
 
 受版本控制的真源是 `scripts/agent-tools.zsh`、`scripts/claude-agent-run`、`scripts/codex-agent-run` 和 `scripts/agy-agent-run`，安装副本位于
 `~/.config/zsh` 和 `~/.local/bin`。应修改仓库真源并重新同步，不要直接编辑安装副本。
-`sync-agent-tools.sh` 还会把 URL helper、Magnitude 模型发现模块 `local_magnitude.py`、默认 URL 资源和手动旧版恢复工具 `repair-codex-reasoning-history.py` 安装到 `~/.local/bin`。
+`sync-agent-tools.sh` 还会把 URL helper、Magnitude 模型发现模块 `magnitude_discovery.py`、默认 URL 资源和手动旧版恢复工具 `repair-codex-reasoning-history.py` 安装到 `~/.local/bin`。
 
 前置要求：
 
@@ -277,7 +277,7 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 - `~/.local/bin` 已在 `PATH` 中，可以直接调用子 Agent runner。
 - 私有连接 JSON 中选定云端 runtime 的 `api_key` 已填入非空值。
 - 每个 Codex profile 的模型卡已部署为可读的 `~/.codex/<agent-id>.config.toml`（`business` 例外：`~/.codex-agent/business/config.toml`）。
-- 使用 `local` 前，完成[本地模型设置](#本地模型设置)。
+- 使用 `magnitude` 前，完成[Magnitude 设置](#magnitude-设置)。
 
 凭据只保存在私有连接 JSON 中，不入仓库。
 
@@ -301,12 +301,14 @@ source ~/.zshrc
 
 可用启动命令：
 
-| Runtime | Agent IDs | 命令 |
+| Runtime | 启动器前缀 | 命令 |
 | --- | --- | --- |
-| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`local`、`hy`、`minimax` | `<agent-id>_claude [args...]` |
-| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`minimax`、`local`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business` | `<agent-id>_codex [args...]` |
-| Codex app | 与 Codex CLI 相同 | `<agent-id>_codex_app [workspace]` |
-| Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<agent-id>_agy [args...]` |
+| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`magnitude`、`hy`、`minimax` | `<prefix>_claude [args...]` |
+| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`minimax`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business` | `<prefix>_codex [args...]` |
+| Codex app | 与 Codex CLI 相同 | `<prefix>_codex_app [workspace]` |
+| Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<prefix>_agy [args...]` |
+
+两个 runner 均使用 `--provider magnitude`，Codex profile 和私有连接键均为 `magnitude`。
 
 CLI 启动命令可传入 `--title`，设置 `ClaudeAgent-DS-Flash`、`CodexAgent-GPT-6-Astra`、`AgyAgent-Neon` 这类稳定的 tmux pane title。
 Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登录态（如 Google AI Ultra / Pro 订阅），不需要在 `endpoints.json` 填 API key，也不走 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若需发送以 `/` 开头的纯字面正文，可透传 `-- --disable-slash-commands`。
@@ -369,52 +371,76 @@ sub-agent-preflight --runtime codex --provider gpt-6-sol --cwd /path/to/workspac
 已 quoting 的命令，失败不输出命令。`--label` 可选；仅需要文件读取证明时加 `--canary`，默认不创建 proof 文件或参数。
 token 不打印，也不写入 prompt。
 
-### 本地模型设置
+### Magnitude 设置
 
-请单独安装 Magnitude 和模型，无需新增密钥。照常调用 `local_claude`、`local_codex`、`local_codex_app`、`claude-agent-run --provider local` 或 `codex-agent-run --provider local`。使用下表内置 URL 时，启动器会复用现有服务（包括 Magnitude Desktop 启动的服务）或按需启动，再动态选择模型。多个客户端同时调用时会避免重复启动。
+**从旧版升级。** 请统一使用 `magnitude`，包括私有文件中的 `default.magnitude` 或 `override.magnitude`。客户端忽略原有 `local` 条目，不会自动迁移。局域网使用时请显式配置两个运行时，否则使用出厂回环地址。重新加载会移除旧启动函数。Codex 同步会将托管的 `local_llama` 注册项替换为 `model_providers.magnitude`，把识别出的旧模型卡归档到 `~/.codex/.retired-local.*/`。其他 profile 和历史会话文件保留原位。由于 provider ID 和桌面应用目录已更换，请新建 Magnitude 会话。
 
-服务就绪与模型发现共用 30 秒等待上限，已在初始化的服务也受此限制。服务可能先报告 `Ready`，模型稍后才出现在列表中。所选模型的加载是独立步骤，可能延长首次推理的等待时间。若有多个未加载模型，请先按下述方式设置空闲时的默认模型再调用启动器。
+**手动启动服务。** 在负责推理的 Mac Studio 上安装 Magnitude 和 Nano。可打开 Magnitude Desktop，使用自己已定义的 `start_magnitude` 函数，或在终端前台运行 `~/.magnitude/bin/magnitude serve`。使用完毕后自行停止服务。启动器、runner、沙箱、预检和同步命令均不会启动或停止 Magnitude，也不会改动服务端网络设置或个人的 `start_magnitude` 和 `stop_magnitude` 函数。
 
-| 运行时 | 默认基础 URL | `api_key` |
-| --- | --- | --- |
-| Codex Responses | `http://127.0.0.1:10100/inference/v1` | 空字符串 `""` |
-| Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | 占位值 `local` |
+同机使用时，Claude 默认连接 `http://127.0.0.1:10100/inference/anthropic`，Codex 默认连接 `http://127.0.0.1:10100/inference/v1`。**第二台电脑只需客户端工具**，无需安装 Magnitude、它的 CLI 或模型文件。
 
-**启动范围。** 自动启动要求 URL 与表中的内置值完全一致，并保留 Magnitude 默认的回环网络设置。自定义端点需手动启动服务。安装、同步、preflight/仅检查命令、云端 provider 和直接运行 `codex -p local` 均不会启动 Magnitude。安装和同步可离线执行，不会加载模型或修改上下文。
+**双机示例。** 假设 Mac Studio 已在可信局域网的 `192.168.1.20:10100` 提供 Nano 推理服务，现有设置为 `network.enabled=true`、`requireApiKey=false`。在客户端将下例中的 `override.magnitude` 合并到当前用户拥有的 `~/.config/agent-tools/endpoints.json`（权限 `600`），保留其他条目。优先级从高到低为私有 `override`、私有 `default`、项目默认值。请分别填入两个运行时的完整 URL，地址换为实际服务器地址，也可使用带 HTTPS 和自定义端口的主机名，例如 `https://studio.lan:9443/inference/v1`。
 
-请确保 `~/.magnitude/bin/magnitude` 是可信且可执行的 CLI。自动启动会将服务与客户端分离，保留现有配置，不添加开机启动服务。启动或模型发现失败时，启动器会给出诊断并退出。启动器不会终止现有进程，客户端退出后服务继续运行。
-
-**手动启动与沙箱使用。** 使用自定义配置，或沙箱要求服务已运行时，请先在获准的终端中执行以下命令。命令会在前台运行。`agent-sandbox --deny-list` 保留回环连接检查和网络限制，不会在沙箱外启动 Magnitude。
-
-```bash
-~/.magnitude/bin/magnitude serve
+```json
+{
+  "default": {},
+  "override": {
+    "magnitude": {
+      "claude": {
+        "base_url": "http://192.168.1.20:10100/inference/anthropic",
+        "upstream_model": "",
+        "api_key": "local"
+      },
+      "codex": {
+        "base_url": "http://192.168.1.20:10100/inference/v1",
+        "upstream_model": "",
+        "api_key": ""
+      }
+    }
+  }
+}
 ```
 
-每次通过上述本地入口使用 Magnitude，都会检查服务健康状态并读取模型列表。默认服务的 CLI 还会提供安装和加载状态，用于动态选择模型。
+若使用局域网主机名时返回 HTTP 421（Host 请求头无效），请改用服务器 IP，或检查 Magnitude 的 `network.allowedHosts` 是否包含该可信主机名。
 
-1. 优先选择唯一活跃的模型（`Ready`、`Requested` 或 `Loading`）。遇到 `Stopping` 时请等待停止后重试。排除加载失败、尚未安装完成或正在移除的模型。更新期间，若 API 仍列出原版本的完整 ID，该版本仍可参与选择。
-2. 空闲时（`Stopped` 或 `Unloaded`）若只有一个可用模型，即使已保存的默认 ID 过期，也会选用该模型。
-3. 空闲时若有多个可用模型，请在 `~/.config/agent-tools/endpoints.json`（权限 `600`）中将对应运行时的 `upstream_model` 设为列表中的完整 ID。新安装默认为 `""`，原有 ID 仅在此时用于选择。服务数据缺失、多个模型同时活跃或无法确定唯一模型时，启动器报错退出。
-
-**空闲卸载。** 模型默认在空闲 60 分钟后卸载，服务继续运行。如需改为其他间隔，例如 15 分钟，可在浏览器或应用的 **Settings → General → Unload idle models** 中设置，立即生效。修改 `~/.magnitude/config.json` 中的 `modelIdleTimeoutMinutes` 则在下次服务启动时生效。启动器不会修改这些设置。
-
-**切换模型。** 在 Magnitude 中加载目标模型，或修改空闲时的默认 ID，然后再次调用启动器。已有会话沿用原设置。启动器读取 `context_length`，在原生上限内按 7/8 设置自动压缩阈值（256K → 224K），优先选择 `max`，其次选择支持的最高兼容档位。输出上限交由客户端决定。
-
-没有兼容的推理档位时，Claude 使用 `CLAUDE_CODE_EFFORT_LEVEL=auto` 和 `MAX_THINKING_TOKENS=0`，避免发送 effort 和自适应思考参数。若模型声明的兼容档位只有 `none`，或需要覆盖继承的推理设置，Codex 会设置 `model_reasoning_effort="none"`。其他不支持推理的情况则省略该设置。
-
-Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端在 `~/.codex-agent/app-data/local/` 下为不同配置使用独立的应用目录。迁移用户主目录后，相同配置仍使用原来的历史记录目录。对于私有 HTTPS 端点，元数据检查会沿用 `CURL_CA_BUNDLE`、`SSL_CERT_FILE` 和 `SSL_CERT_DIR`。
-
-**直接运行 Codex。** 使用 `codex -p local` 前请自行启动服务；此命令不会启动 Magnitude，也无法在启动时发现模型或动态调整上下文和推理档位。离线同步时，`sync-codex-agent.sh` 将明确配置且安全的 `local.codex.upstream_model` 写入静态模型卡及模型目录。**未同步明确的模型 ID 时，直接运行 `codex -p local` 没有可用目标。** 若 ID 为空、不安全或占用保留名称（包括与原生模型目录冲突），则保留 `local` 占位符。修改静态目标后需重新同步。即使已同步的 ID 过期，启动器、runner 和桌面端仍会发现活跃模型或唯一可用模型。
-
-**部署更新。** 同步会保留私有连接。如需从旧的自定义端点迁移，将 `config/endpoints.example.json` 中完整的 `default.local` 对象复制到私有文件的 `override.local`，保留其他条目。优先级从高到低为私有 `override`、私有 `default`、项目默认值。在更新后的仓库中执行以下命令，再重新打开会话。
+**在客户端同步。** 在更新后的仓库中执行以下命令。同步时服务器可以离线。可新开一个终端，也可按下例重新加载启动器。重新打开 Agent 会话以加载更新后的技能。
 
 ```bash
+./scripts/sync-skills.sh
 ./scripts/sync-agent-tools.sh
 ./scripts/sync-codex-agent.sh
 source ~/.zshrc
 ```
 
-修改 Codex URL 后需重跑第二个同步脚本，通过启动器、runner 或桌面端切换模型无需同步。继续使用 llama.cpp 等自定义路径时，请指定 URL 和模型 ID。与上表对应运行时路径不完全匹配的端点保留固定参数和原健康检查逻辑（去除末尾斜杠，Codex 再去除末尾 `/v1`，然后追加 `/health`）。两个运行时均直连服务，不经过 shim。Codex 保留历史线程的 `local_llama` ID，默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
+修改 Codex URL 后需重新执行 `./scripts/sync-codex-agent.sh`，并重启已打开的对应桌面实例。Claude 每次启动时读取 URL。下列命令任选其一，两种桌面端写法使用同一 profile。
+
+```bash
+magnitude_claude
+magnitude_codex
+magnitude_codex_app "$PWD"
+magnitude_codex app "$PWD"
+claude-agent-run --provider magnitude --prompt 'Reply with PONG'
+codex-agent-run --provider magnitude --sandbox read-only --prompt 'Reply with PONG'
+```
+
+**模型发现。** 两个运行时分别使用各自 URL 的协议、主机和端口请求 `/inference/v1/models`，要求返回 HTTP 200 和有效的模型列表。发现请求不跟随重定向，Magnitude 路径无需访问 `/health`。无法连接时请检查服务、地址和防火墙。初始化和模型评估的重试总时限为 30 秒，首次推理可能仍需等待加载模型。
+
+- 仅使用 API 时，若只返回一个模型，就选用该模型。若有多个，请将 Nano 对应的完整 `data[].id` 填入各运行时的 `upstream_model`。显示名称可能与 ID 不同。无法唯一确定时启动器会报错退出。
+- 仅在默认回环地址且位于 `agent-sandbox` 外时，才会使用可执行的 `~/.magnitude/bin/magnitude`，通过 `models list --json` 补充加载状态。优先选择唯一活跃的模型（`Ready`、`Requested` 或 `Loading`），否则选择唯一可用模型或与默认 ID 完全匹配的模型。多个模型同时活跃、列表无效或模型正在停止时，请先检查服务端状态。
+
+**安全。** 任何能连接到免密服务的设备都能使用它。请限制为可信客户端访问，切勿向公网开放。明文 HTTP 可能泄露提示词、代码和令牌。请使用证书验证通过的 HTTPS 或可信 SSH 隧道。例如，若服务端回环地址允许免密推理，可在客户端运行 `ssh -N -L 127.0.0.1:10101:127.0.0.1:10100 user@studio.lan`，将上述两个运行时的地址改为 `http://127.0.0.1:10101`，保留各自路径。SSH 隧道无法绕过服务端鉴权。
+
+Codex 直连要求 `api_key` 为空且推理端点允许免密访问。Claude 的 `local` 是占位值。若服务端要求鉴权，只在对应可信 URL 的私有 `magnitude.claude.api_key` 中填写实际 Bearer 令牌。更换服务器时请替换或清空原令牌。模型发现通过标准输入将令牌传给 curl，启动器通过环境变量传给 Claude。请勿将凭据写入 URL、命令或 Git。
+
+**切换模型。** 修改 `upstream_model`，或在可读取本机加载状态时加载目标模型，然后再次调用启动器。已有会话沿用原设置。启动器读取 `context_length`，在原生上限内按 7/8 设置自动压缩阈值（256K → 224K），优先选择 `max`，其次选择支持的最高兼容档位。输出上限交由客户端决定。
+
+没有兼容的推理档位时，Claude 使用 `CLAUDE_CODE_EFFORT_LEVEL=auto` 和 `MAX_THINKING_TOKENS=0`，避免发送 effort 和自适应思考参数。若模型声明的兼容档位只有 `none`，或需要覆盖继承的推理设置，Codex 会设置 `model_reasoning_effort="none"`。其他不支持推理的情况则省略该设置。
+
+Codex 按所选 ID 和元数据从同步的模板生成模型目录。桌面端在 `~/.codex-agent/app-data/magnitude/` 下为不同配置使用独立的应用目录。迁移用户主目录后，相同配置仍使用原来的历史记录目录。对于私有 HTTPS 端点，元数据检查会沿用 `CURL_CA_BUNDLE`、`SSL_CERT_FILE` 和 `SSL_CERT_DIR`。
+
+**直接运行 Codex。** 直接运行 `codex -p magnitude` 会跳过模型发现和上下文、推理档位的动态调整。离线同步时，`sync-codex-agent.sh` 将明确配置且安全的 `magnitude.codex.upstream_model` 写入静态模型卡及模型目录。**未同步明确的模型 ID 时，直接运行 `codex -p magnitude` 没有可用目标。** 若 ID 为空、不安全或占用保留名称（包括与原生模型目录冲突），则保留 `magnitude` 占位符。修改静态目标后需重新同步。即使已同步的 ID 过期，启动器、runner 和桌面端仍会发现活跃模型或唯一可用模型。
+
+通过启动器、runner 或桌面端切换模型无需同步。两个运行时均直连服务，只接受上面对应的路径，可带一个末尾斜杠。即使指定了模型 ID 也不能使用自定义路径。Codex 模型卡默认使用 `danger-full-access`。如需只读访问，可向 Codex runner 传入 `--sandbox read-only`。
 
 ### Runner 结果
 
@@ -482,7 +508,7 @@ runner 的 `AGENT_RUN_ERROR_FD` 指向仅报告 exec 前错误的内部 pipe；e
 launcher（如 `gpt-6-sol_codex resume <session-id>`），或显式传入 profile（如
 `codex resume -p gpt-6-sol <session-id>`）。单独执行 `codex resume <session-id>` 可能恢复会话上次选中的模型，
 不能保证使用 base config 的默认模型。十一个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、
-`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`、`local`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
+`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`、`magnitude`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
 `codex-agent/profiles/` 下维护；`business` 保留独立的 CODEX_HOME（`~/.codex-agent/business`，另一账号）。
 共享 base 配置仍归本机管理，只有带标记的 provider 注册块由本仓库管理。
 
@@ -524,7 +550,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + 目录补丁 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | 仓库编写的兼容目录 |
-| `local` | 启动时动态选择 | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
+| `magnitude` | 启动时动态选择 | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
@@ -533,11 +559,11 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
 | `gpt-6-luna` | `gpt-6-luna` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
 
-十条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`local` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
+十条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`magnitude` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
 
 兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 同时启用两者，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。Kimi 请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
 
-云端凭据来自私有连接 JSON，由 shim 添加；`local` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，`business` 保留 `~/.codex-agent/business/` 下的独立登录。
+云端凭据来自私有连接 JSON，由 shim 添加；`magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，`business` 保留 `~/.codex-agent/business/` 下的独立登录。
 
 安装或更新：
 
@@ -580,7 +606,7 @@ DS/GLM/Kimi/Qwen guardian 使用 direct 且关闭 Lite；MiMo 保留 native Code
 `additional_tools`。Native 0.162.1 的 `code_mode_host` 为 stable、默认 true，保持不显式设置，
 隔离层原有 `code_mode=false` 也保留。必需的 Code Mode 需要已安装的 native host 和可用内核沙箱；
 显式 host false 必须可见失败。MiMo 现有路由级 `json_schema` → `json_object` 降级同时作用于普通
-会话与 guardian，会失去 schema 强制约束。只有 local 继续按能力选择 native direct-session donor，
+会话与 guardian，会失去 schema 强制约束。只有 Magnitude 继续按能力选择 native direct-session donor，
 不绑定模型 ID；GPT/business 不变。
 
 生成器在空 home 下用 `codex debug models --bundled` 取得 native 来源，再在新的空 home 下对每个
@@ -637,12 +663,12 @@ python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.
 
 共享 home 的 base `config.toml` 使用 `"workspace-write"` 将写入限制在 workspace。
 `[sandbox_workspace_write] network_access = true` 保持网络放开。使用 shim 的路由需要它处于运行状态。
-在模型卡中设置 `sandbox_mode` 可覆盖 base 策略。Codex 本地模型卡默认使用
-`"danger-full-access"`，不启用沙箱。Local 支持交互式 CLI、Codex 桌面端和 runner 派发。
-使用 `codex-agent-run --provider local --sandbox read-only` 可显式选择只读 runner 沙箱。
+在模型卡中设置 `sandbox_mode` 可覆盖 base 策略。Codex 的 Magnitude 模型卡默认使用
+`"danger-full-access"`，不启用沙箱。Magnitude 支持交互式 CLI、Codex 桌面端和 runner 派发。
+使用 `codex-agent-run --provider magnitude --sandbox read-only` 可显式选择只读 runner 沙箱。
 改卡后重跑 `./scripts/sync-codex-agent.sh`。
 
-`local` 直连 `local.codex` 指定的服务（默认 `http://127.0.0.1:10100/inference/v1`），不走 shim。
+`magnitude` 直连 `magnitude.codex` 指定的服务（默认 `http://127.0.0.1:10100/inference/v1`），不走 shim。
 其路由位于共享 provider 注册表中。
 
 ## 使用方式
@@ -861,7 +887,7 @@ codex-agent/
     mimo-flash/config.toml
     minimax/config.toml
     qwen/config.toml
-    local/config.toml
+    magnitude/config.toml
     gpt-6-astra/config.toml
     gpt-6-astra-x/config.toml
     gpt-6-astra-max/config.toml
@@ -878,7 +904,7 @@ config/
   endpoints.example.json
 scripts/
   agent-endpoint.py
-  local_magnitude.py
+  magnitude_discovery.py
   validate-skill.py
   agent-tools.zsh
   claude-agent-run
@@ -911,7 +937,7 @@ skills/<skill-name>/agents/openai.yaml
 install.sh
 config/endpoints.example.json
 scripts/agent-endpoint.py
-scripts/local_magnitude.py
+scripts/magnitude_discovery.py
 scripts/validate-skill.py
 scripts/agent-tools.zsh
 scripts/claude-agent-run
@@ -964,7 +990,7 @@ python3 -m unittest discover -s tests
 ```
 
 skill 同步脚本会先 validate，再把每个 skill 复制到已存在的本地目标目录（`~/.codex/skills`、`~/.claude/skills`、`~/.gemini/config/skills`）；当检测到本机存在 Antigravity（`~/.gemini/config`、`~/.gemini/antigravity-cli` 或 `PATH` 中的 `agy`）时，若 `~/.gemini/config/skills` 尚不存在会自动创建。在 Antigravity CLI 中可运行 `/skills reload` 或新开会话以加载更新后的 skills。agent-tools 同步脚本以 `600` 权限把
-启动函数安装到 `~/.config/zsh/agent-tools.zsh`，并以 `755` 权限把 runner 安装到 `~/.local/bin`。`sync-agent-tools.sh` 和 `sync-codex-agent.sh` 分别将 `scripts/local_magnitude.py` 以 `644` 权限作为不可执行模块安装到
+启动函数安装到 `~/.config/zsh/agent-tools.zsh`，并以 `755` 权限把 runner 安装到 `~/.local/bin`。`sync-agent-tools.sh` 和 `sync-codex-agent.sh` 分别将 `scripts/magnitude_discovery.py` 以 `644` 权限作为不可执行模块安装到
 `~/.local/bin` 和 `~/.codex-agent/bin`，与各自的 `agent-endpoint.py` 放在一起。该模块存在时，两个备份脚本都会将其纳入备份。
 若恢复的旧归档缺少该模块，请在使用 Magnitude 前重新运行这两个同步脚本。codex-agent
 同步脚本只更新共享 base `config.toml` 中带标记的 provider 块，把模型卡整文件写入共享 home

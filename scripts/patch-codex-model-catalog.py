@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Assemble official catalogs, authored Hy/MiniMax metadata and the local fallback.
+"""Assemble official catalogs, authored Hy/MiniMax metadata and the magnitude fallback.
 
 Official cloud inputs are byte-verified tracked snapshots, preserved in full. Only the
 user-authorized GLM Flash identity derivation and independent native guardian
-transport adaptations are applied. --source supplies native guardian/local
+transport adaptations are applied. --source supplies native guardian/magnitude
 metadata only. The installed CLI parses every assembled catalog in an empty
 home before any output replacement. --dry-run never writes the output directory.
 Standalone writes are per file; sync owns narrow ordinary-install rollback.
@@ -25,7 +25,7 @@ from pathlib import Path
 HOME = Path.home()
 SHARED_HOME = Path(os.environ.get("CODEX_SHARED_HOME", HOME / ".codex"))
 CATALOG_DIR = SHARED_HOME / "model-catalogs"
-DEFAULT_PROFILES = ["ds-flash", "glm", "glm-flash", "hy", "kimi", "local", "mimo", "mimo-fast", "mimo-flash", "minimax", "qwen"]
+DEFAULT_PROFILES = ["ds-flash", "glm", "glm-flash", "hy", "kimi", "magnitude", "mimo", "mimo-fast", "mimo-flash", "minimax", "qwen"]
 TARGET_ENTRY = "codex-auto-review"
 WANT_TOOL_MODE = "direct"
 EXPECTED_BEFORE = "code_mode_only"
@@ -373,23 +373,23 @@ def minimax_catalog(native: dict, cards_dir: Path) -> dict:
     return {"models": [minimax_session_entry(), guardian_entry(native, "minimax")]}
 
 
-def stage_local_default(native: dict, cards_dir: Path, model: str) -> None:
-    """Give bare -p local a static target without changing the source card."""
+def stage_magnitude_default(native: dict, cards_dir: Path, model: str) -> None:
+    """Give bare -p magnitude a static target without changing the source card."""
     if not model:
         return
     if (len(model) > 512 or not model.isprintable()
             or any(entry_key(entry) == model for entry in native["models"])):
-        print("warning: unsafe or reserved local ID. Bare codex -p local has no target. "
-              "Use local_codex instead.", file=sys.stderr)
+        print("warning: unsafe or reserved magnitude ID. Bare codex -p magnitude has no target. "
+              "Use magnitude_codex instead.", file=sys.stderr)
         return
-    path = cards_dir / "local.config.toml"
+    path = cards_dir / "magnitude.config.toml"
     text = path.read_text()
-    placeholder = 'model = "local"'
+    placeholder = 'model = "magnitude"'
     if text.count(placeholder) != 1:
-        raise ValueError("local: expected one static model placeholder")
+        raise ValueError("magnitude: expected one static model placeholder")
     text = text.replace(placeholder, "model = " + json.dumps(model, ensure_ascii=False))
     if tomllib.loads(text)["model"] != model:
-        raise ValueError("local: static model did not round-trip")
+        raise ValueError("magnitude: static model did not round-trip")
     path.write_text(text)
 
 
@@ -400,19 +400,18 @@ def assemble(native: dict, profile: str, cards_dir: Path) -> dict:
         return minimax_catalog(native, cards_dir)
     if profile in OFFICIAL:
         return official_catalog(native, profile, cards_dir)
-    if profile != "local":
+    if profile != "magnitude":
         raise ValueError(f"{profile}: no approved catalog mapping")
     generated, ok = patch(copy.deepcopy(native))
     config = profile_model(profile, cards_dir)
     if not ok or config is None:
-        raise ValueError("local: cannot assemble native fallback")
+        raise ValueError("magnitude: cannot assemble native fallback")
     model, window = config
     entry = session_entry(generated, model, window)
     if entry is None:
-        raise ValueError("local: cannot assemble direct session donor")
-    # Legacy local connections use max. Magnitude launches specialize this
-    # final entry from their own server metadata.
-    entry["description"] = "Local model template v1"
+        raise ValueError("magnitude: cannot assemble direct session donor")
+    # Launchers specialize this offline template from the server metadata.
+    entry["description"] = "Magnitude model template v1"
     entry["default_reasoning_level"] = "max"
     entry["supported_reasoning_levels"] = [dict(effort="max", description="Maximum reasoning")]
     generated["models"].append(entry)
@@ -464,7 +463,7 @@ def verify(path: Path, profile: str, cards_dir: Path, expected: dict) -> None:
         # Equality covers selected source, guardian dialect and all root/model
         # data. The staged card was validated before this assembly was parsed.
         if profile_model(profile, cards_dir) is None:
-            raise ValueError("local card mismatch")
+            raise ValueError("profile card mismatch")
     except (OSError, ValueError) as exc:
         warn(f"{profile}: {path}: verification failed: {exc}")
 
@@ -475,22 +474,22 @@ def main() -> int:
     ap.add_argument("--source", metavar="FILE", help="use a pre-rendered catalog instead of running codex")
     ap.add_argument("--profiles", default=",".join(DEFAULT_PROFILES), help="comma-separated profile names")
     ap.add_argument("--cards-dir", type=Path, default=SHARED_HOME, help="read installed profile cards here")
-    ap.add_argument("--stage-local-default", action="store_true",
-                    help="sync only: read the offline local model ID from stdin")
+    ap.add_argument("--stage-magnitude-default", action="store_true",
+                    help="sync only: read the offline magnitude model ID from stdin")
     ap.add_argument("--output-dir", type=Path, default=CATALOG_DIR, help="write generated catalogs here")
     args = ap.parse_args()
 
     profiles = [p.strip() for p in args.profiles.split(",") if p.strip()]
-    if args.stage_local_default:
+    if args.stage_magnitude_default:
         if (args.dry_run or args.cards_dir.resolve() == SHARED_HOME.resolve()
-                or "local" not in profiles):
-            ap.error("--stage-local-default requires staged cards and the local profile")
+                or "magnitude" not in profiles):
+            ap.error("--stage-magnitude-default requires staged cards and the magnitude profile")
         # Read one character past the ID limit plus its line terminator.
-        local_model = sys.stdin.read(514).removesuffix("\n")
+        magnitude_model = sys.stdin.read(514).removesuffix("\n")
     try:
         catalog = load_source(args.source)
-        if args.stage_local_default:
-            stage_local_default(catalog, args.cards_dir, local_model)
+        if args.stage_magnitude_default:
+            stage_magnitude_default(catalog, args.cards_dir, magnitude_model)
     except (OSError, ValueError) as exc:
         warn(f"independent native source: {exc}")
         return 1

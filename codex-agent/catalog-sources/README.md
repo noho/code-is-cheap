@@ -19,8 +19,8 @@ Each official-source cloud output preserves the complete source object, root met
 ordering, unselected entries and unknown fields. It appends one independent
 bundled `codex-auto-review` guardian. DS/GLM/Kimi/Qwen guardian transport uses
 direct tools and disables Responses Lite; MiMo retains native Code Mode/Lite.
-Session instructions never come from a GPT donor. Local alone keeps the
-existing compatible native direct-session fallback; GPT/business are unchanged.
+Session instructions never come from a GPT donor. Magnitude alone keeps the
+existing compatible native direct-session fallback. GPT/business are unchanged.
 
 | Profile | Source slug | Selected slug | Context / compact |
 | --- | --- | --- | --- |

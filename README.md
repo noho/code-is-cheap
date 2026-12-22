@@ -178,9 +178,9 @@ For example, add this connection under `override` to change only `ds-flash_codex
 
 In your initialized file, retain the existing `default` block and add the override; the empty block above only shortens the example. For Codex, `base_url` is the full Responses API base URL without `/responses`. For Claude, it is the Anthropic API base URL without `/v1/messages`; `upstream_model` is passed exactly, without adding `[1m]`. Both use Bearer authentication through their existing mechanisms. Protocols are not translated: a gateway must support streaming/tool calls and the selected API/model. Profile context limits/catalog metadata are retained; confirm the gateway supports those capabilities before switching.
 
-Claude resolves one connection snapshot at launch and passes only its selected token to the Claude process, outside argv/settings JSON. Codex cloud profiles keep their logical model cards/catalogs and loopback provider IDs. The shim resolves one URL/model/key snapshot per request, maps the ordinary logical model and `codex-auto-review` to the configured upstream model, and supplies the selected Bearer token itself. Ordinary streams remain unbuffered; guardian retry behavior remains separate. Upstream redirects are rejected to avoid forwarding a key to another destination. Cloud URL/model/key edits affect the next request without sync or service restart, including app sessions.
+For cloud providers, Claude resolves one connection snapshot at launch and passes only its selected token to the Claude process, outside argv/settings JSON. Codex cloud profiles keep their logical model cards/catalogs and loopback provider IDs. The shim resolves one URL/model/key snapshot per request, maps the ordinary logical model and `codex-auto-review` to the configured upstream model, and supplies the selected Bearer token itself. Ordinary streams remain unbuffered; guardian retry behavior remains separate. Upstream redirects are rejected to avoid forwarding a key to another destination. Cloud URL/model/key edits affect the next request without sync or service restart, including app sessions.
 
-`local.codex` remains a direct, unauthenticated connection (`api_key` must be empty); its URL requires `sync-codex-agent.sh`, while its model is applied at CLI/app launch. `local.claude` uses the configured URL and token with [local model selection](#local-model-setup); its initial token is `local`. GPT/business profiles continue to use their existing account login and model cards. Gateway API keys are not written into provider registries, catalogs, app config or service plists; account login still uses Codex's auth files. Inherited credential environment variables are still scrubbed; mode `600` does not isolate the file from other processes running as the same user.
+`magnitude.codex` remains a direct, unauthenticated connection (`api_key` must be empty); its URL requires `sync-codex-agent.sh`, while its model is applied at CLI/app launch. `magnitude.claude` uses the configured URL and token with [Magnitude model selection](#magnitude-setup); its initial token is `local`. GPT/business profiles continue to use their existing account login and model cards. Gateway API keys are not written into provider registries, catalogs, app config or service plists; account login still uses Codex's auth files. Inherited credential environment variables are still scrubbed; mode `600` does not isolate the file from other processes running as the same user.
 
 ## Optional task read restrictions (macOS)
 
@@ -287,12 +287,12 @@ There is no resume, dynamic input delivery or native argument passthrough in an 
 
 ## Prepare Agent Environment
 
-If `install.sh` completed successfully, skip the manual deployment steps in this section: it has deployed the launchers/runners and model cards and configured shell loading. You still need to set API keys and any custom URLs as described above, then run `source ~/.zshrc` (or open a new shell) to load the launchers; also reopen Agent sessions to reload skills. The optional `business` profile and local models still require their account home or local service to be prepared separately. The steps below are for manual installation or later updates.
+If `install.sh` completed successfully, skip the manual deployment steps in this section: it has deployed the launchers/runners and model cards and configured shell loading. You still need to set API keys and any custom URLs as described above, then run `source ~/.zshrc` (or open a new shell) to load the launchers; also reopen Agent sessions to reload skills. Prepare the optional `business` account home and Magnitude server separately if needed. The steps below are for manual installation or later updates.
 
 The versioned sources are `scripts/agent-tools.zsh`, `scripts/claude-agent-run`, `scripts/codex-agent-run`, and `scripts/agy-agent-run`. Their
 installed copies live under `~/.config/zsh` and `~/.local/bin`; edit the repository sources and sync them rather than
 editing installed copies.
-`sync-agent-tools.sh` also installs the URL helper, the Magnitude discovery module `local_magnitude.py`, default URL resources and the manual legacy recovery tool `repair-codex-reasoning-history.py` to `~/.local/bin`.
+`sync-agent-tools.sh` also installs the URL helper, the Magnitude discovery module `magnitude_discovery.py`, default URL resources and the manual legacy recovery tool `repair-codex-reasoning-history.py` to `~/.local/bin`.
 
 Prerequisites:
 
@@ -301,7 +301,7 @@ Prerequisites:
 - `~/.local/bin` is on `PATH` so the child-agent runners can be invoked by name.
 - The selected cloud runtime has a nonempty `api_key` in the private connection JSON.
 - Each Codex profile has its model card deployed at `~/.codex/<agent-id>.config.toml` (`business` excepted: `~/.codex-agent/business/config.toml`).
-- For `local`, complete [Local model setup](#local-model-setup).
+- For `magnitude`, complete [Magnitude setup](#magnitude-setup).
 
 Keep credentials only in the private connection JSON, outside the repository.
 
@@ -325,12 +325,14 @@ source ~/.zshrc
 
 Available launchers:
 
-| Runtime | Agent IDs | Commands |
+| Runtime | Launcher prefixes | Commands |
 | --- | --- | --- |
-| Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `local`, `hy`, `minimax` | `<agent-id>_claude [args...]` |
-| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `minimax`, `local`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business` | `<agent-id>_codex [args...]` |
-| Codex app | Same as Codex CLI | `<agent-id>_codex_app [workspace]` |
-| Antigravity (`agy`) | `neon`, `neon-x`, `carbon`, `hydrogen`, `hydrogen-x` | `<agent-id>_agy [args...]` |
+| Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `magnitude`, `hy`, `minimax` | `<prefix>_claude [args...]` |
+| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `minimax`, `magnitude`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business` | `<prefix>_codex [args...]` |
+| Codex app | Same as Codex CLI | `<prefix>_codex_app [workspace]` |
+| Antigravity (`agy`) | `neon`, `neon-x`, `carbon`, `hydrogen`, `hydrogen-x` | `<prefix>_agy [args...]` |
+
+Use `--provider magnitude` with either runner. The Codex profile and private connection key are both `magnitude`.
 
 Pass `--title` to a CLI launcher to set a stable tmux pane title such as `ClaudeAgent-DS-Flash`, `CodexAgent-GPT-6-Astra`, or `AgyAgent-Neon`.
 Antigravity (`agy`) launchers and `agy-agent-run` use your local `agy` CLI account login (such as Google AI Ultra / Pro), requiring no API key in `endpoints.json` and no shim: `neon` / `neon-x` select `gemini-4-neon-high` / `gemini-4-neon-xhigh`, `carbon` selects `gemini-4-carbon-high`, and `hydrogen` / `hydrogen-x` select `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`. Slash commands and skills stay enabled by default in `agy-agent-run`; pass `-- --disable-slash-commands` when sending literal prompts that start with `/`.
@@ -392,52 +394,76 @@ is required; no headings are prescribed. It prints `key=value` and a quoted runn
 failure. `--label` is optional. Add `--canary` only when a file-read proof is needed; by default no proof files or arguments
 are created. The token is never printed or embedded in the prompt.
 
-### Local model setup
+### Magnitude setup
 
-Install Magnitude and a model separately. No new key is needed. Run `local_claude`, `local_codex`, `local_codex_app`, `claude-agent-run --provider local` or `codex-agent-run --provider local` as usual. With the built-in URLs below, launchers reuse an existing service (including Magnitude Desktop) or start it on demand, then select a model dynamically. Concurrent clients avoid duplicate launches.
+**Upgrading from the old local provider.** Use `magnitude` everywhere, including `default.magnitude` or `override.magnitude` in the private file. Old `local` entries are ignored and never migrated. Configure both runtimes explicitly for LAN use or the factory loopback defaults will apply. Reloading removes the old launcher functions. Codex sync replaces the managed `local_llama` registry entry with `model_providers.magnitude` and archives the recognized old card under `~/.codex/.retired-local.*/`. Other profiles and old session files stay in place. Start a new Magnitude session because provider IDs and desktop homes have changed.
 
-Service readiness and model discovery share a 30-second limit, including when a service is already initializing. Magnitude may report `Ready` before models appear in discovery. Loading the selected model is a separate step and may delay the first inference. With several unloaded models, set the idle default described below before launching.
+**Start the server manually.** Install Magnitude and Nano on the Mac Studio that will run inference. Start Magnitude Desktop, use your own `start_magnitude` function if defined, or run `~/.magnitude/bin/magnitude serve` in a foreground terminal. Stop it yourself when finished. Launchers, runners, sandbox, preflight and sync never start or stop Magnitude. They leave network settings and personal `start_magnitude` and `stop_magnitude` functions alone.
 
-| Runtime | Default base URL | `api_key` |
-| --- | --- | --- |
-| Codex Responses | `http://127.0.0.1:10100/inference/v1` | Empty string `""` |
-| Claude Anthropic | `http://127.0.0.1:10100/inference/anthropic` | Placeholder `local` |
+On the same computer the defaults are `http://127.0.0.1:10100/inference/anthropic` for Claude and `http://127.0.0.1:10100/inference/v1` for Codex. **A second computer needs only the client tools.** No Magnitude install, CLI or model files are required there.
 
-**Startup scope.** Automatic startup requires an exact match to a built-in URL in the table and Magnitude’s default loopback network settings. Custom endpoints need a manually started service. Installation, sync, preflight/check-only commands, cloud providers and bare `codex -p local` never start Magnitude. Installation and sync work offline without loading models or changing context.
+**Example for two computers.** Suppose the Mac Studio already serves Nano at `192.168.1.20:10100` on a trusted LAN with `network.enabled=true` and `requireApiKey=false`. On the client, merge just `override.magnitude` below into `~/.config/agent-tools/endpoints.json` (owned by you, mode `600`). Keep all other entries. Private overrides win over private defaults, then project defaults. Use the server’s actual address in each full runtime URL. A hostname with HTTPS and a custom port such as `https://studio.lan:9443/inference/v1` also works.
 
-Keep a trusted, executable CLI at `~/.magnitude/bin/magnitude`. Automatic startup detaches the service from the client, leaves configuration unchanged and adds no boot-time service. Startup or discovery failures stop the launch with a diagnostic. Launchers leave existing processes alone, and the service keeps running after a client exits.
-
-**Manual and sandboxed use.** For custom configurations or when the sandbox requires a running service, start Magnitude in an authorized terminal with the following command. It runs in the foreground. `agent-sandbox --deny-list` keeps its loopback check and network restrictions and never starts Magnitude outside the sandbox.
-
-```bash
-~/.magnitude/bin/magnitude serve
+```json
+{
+  "default": {},
+  "override": {
+    "magnitude": {
+      "claude": {
+        "base_url": "http://192.168.1.20:10100/inference/anthropic",
+        "upstream_model": "",
+        "api_key": "local"
+      },
+      "codex": {
+        "base_url": "http://192.168.1.20:10100/inference/v1",
+        "upstream_model": "",
+        "api_key": ""
+      }
+    }
+  }
+}
 ```
 
-Each Magnitude local launch checks health and reads the configured service’s model list. The default server’s CLI also supplies installation and residency data for dynamic selection.
+If a LAN hostname returns HTTP 421 (invalid Host header), use the server IP or check that Magnitude’s `network.allowedHosts` includes that trusted hostname.
 
-1. A single active model (`Ready`, `Requested` or `Loading`) wins. During `Stopping`, wait and retry. Failed loads, incomplete installations and removals are excluded. An existing version can remain eligible during an update if the API advertises its exact ID.
-2. When idle (`Stopped` or `Unloaded`), the only servable model wins, even if a saved default is stale.
-3. With several idle models, set the runtime’s `upstream_model` to an exact advertised ID in `~/.config/agent-tools/endpoints.json` (mode `600`). Fresh defaults use `""`. Existing IDs remain idle tie-breakers. Missing service data, multiple active models or an unresolved choice stop the launch.
-
-**Idle unloading.** Models unload after 60 idle minutes by default, while the service keeps running. To choose another interval, such as 15 minutes, use **Settings → General → Unload idle models** in the browser or app for an immediate change. Setting `modelIdleTimeoutMinutes` in `~/.magnitude/config.json` applies on the next service start. Launchers leave these settings unchanged.
-
-**Switching.** Load the desired model in Magnitude or change the idle default, then launch again. Existing sessions retain their settings. The launchers use the reported `context_length`, compact at 7/8 within native limits (256K → 224K), and request the highest advertised compatible effort up to `max`. Output limits remain with the client.
-
-Without a compatible reasoning level, Claude uses `CLAUDE_CODE_EFFORT_LEVEL=auto` and `MAX_THINKING_TOKENS=0` to suppress effort and adaptive thinking. Codex sets `model_reasoning_effort="none"` when `none` is the only compatible advertised level or when it must clear an inherited effort. Otherwise it omits the unsupported setting.
-
-Codex builds a catalog for the selected ID and metadata from the synced template. Desktop selections use separate app homes under `~/.codex-agent/app-data/local/`. Moving the home directory keeps the same selection’s history directory. For private HTTPS endpoints, the metadata check honors `CURL_CA_BUNDLE`, `SSL_CERT_FILE` and `SSL_CERT_DIR`.
-
-**Bare Codex.** Start the service yourself before using `codex -p local`; this command cannot start Magnitude, discover models or adjust context and effort at launch. During offline sync, `sync-codex-agent.sh` copies a safe, explicit `local.codex.upstream_model` into the static card and catalog. **Without a synced explicit ID, bare Codex has no usable target.** An empty, unsafe or reserved ID (including a native catalog collision) leaves the `local` placeholder in place. Re-sync to change this static target. The launchers, runners and desktop continue to discover the active or only model even when the synced ID is stale.
-
-**Rollout.** Sync preserves private connections. To migrate an old custom endpoint, copy the full `default.local` object from `config/endpoints.example.json` into private `override.local`, keeping other entries. Private overrides take precedence over private defaults, then project defaults. From the updated checkout run the following commands and reopen sessions.
+**Sync on the client** from the updated checkout. You can do this while the server is offline. Reload the launchers as shown or open a fresh shell. Reopen agent sessions to load the updated skill.
 
 ```bash
+./scripts/sync-skills.sh
 ./scripts/sync-agent-tools.sh
 ./scripts/sync-codex-agent.sh
 source ~/.zshrc
 ```
 
-Run the second sync again after changing the Codex URL. Switching models through the launchers, runners or desktop requires no sync. To keep a custom llama.cpp or other legacy path, specify its URL and model ID. Paths outside the exact runtime paths above retain fixed settings and the existing health check (trim trailing slashes, strip a terminal Codex `/v1`, append `/health`). Both runtimes connect directly without the shim. Codex keeps `local_llama` for saved threads and defaults to `danger-full-access`. For read-only runs pass `--sandbox read-only` to the Codex runner.
+Run `./scripts/sync-codex-agent.sh` again after changing the Codex URL. Restart any open desktop instance for that selection. Claude reads its URL at each launch. Choose one of these commands. Both desktop forms use the same profile.
+
+```bash
+magnitude_claude
+magnitude_codex
+magnitude_codex_app "$PWD"
+magnitude_codex app "$PWD"
+claude-agent-run --provider magnitude --prompt 'Reply with PONG'
+codex-agent-run --provider magnitude --sandbox read-only --prompt 'Reply with PONG'
+```
+
+**Discovery.** Both runtimes request `/inference/v1/models` at their own configured origin. They require a valid HTTP 200 model list and never follow discovery redirects. Magnitude paths need no `/health` access. If the endpoint is unreachable, check the server, address and firewall. Initialization and model assessment retries are bounded by 30 seconds. The first inference may still wait for model loading.
+
+- With API discovery alone, one advertised model wins. For several, copy Nano’s exact `data[].id` into each runtime’s `upstream_model`. An unresolved choice stops the launch. A display name may differ from the ID.
+- Only at the default loopback origin outside `agent-sandbox`, an executable `~/.magnitude/bin/magnitude` can supply additional residency data via `models list --json`. One active model (`Ready`, `Requested` or `Loading`) takes priority. Otherwise the only eligible model or an exact idle default wins. Multiple active models, invalid inventory or a stopping model require attention on the server.
+
+**Security.** A keyless listener lets anyone who can reach it use the server. Restrict access to trusted clients and never expose it publicly. Plain HTTP exposes prompts, code and tokens to network observers. Use verified HTTPS or a trusted SSH tunnel. For example, if the server accepts keyless loopback inference, run `ssh -N -L 127.0.0.1:10101:127.0.0.1:10100 user@studio.lan` on the client and use `http://127.0.0.1:10101` with both runtime paths above. A tunnel does not bypass authentication.
+
+Direct Codex requires an empty `api_key` and a keyless inference endpoint. Claude’s `local` is a placeholder. For a server requiring authentication, store the Bearer token only in private `magnitude.claude.api_key` for that trusted URL. Replace or clear it when changing servers. Discovery passes it to curl over stdin and the launcher passes it to Claude through its environment. Keep credentials out of URLs, commands and Git.
+
+**Switching.** Change `upstream_model` or, when the local CLI reports residency, load the desired model. Then launch again. Existing sessions retain their settings. The launchers use the reported `context_length`, compact at 7/8 within native limits (256K → 224K), and request the highest advertised compatible effort up to `max`. Output limits remain with the client.
+
+Without a compatible reasoning level, Claude uses `CLAUDE_CODE_EFFORT_LEVEL=auto` and `MAX_THINKING_TOKENS=0` to suppress effort and adaptive thinking. Codex sets `model_reasoning_effort="none"` when `none` is the only compatible advertised level or when it must clear an inherited effort. Otherwise it omits the unsupported setting.
+
+Codex builds a catalog for the selected ID and metadata from the synced template. Desktop selections use separate app homes under `~/.codex-agent/app-data/magnitude/`. Moving the home directory keeps the same selection’s history directory. For private HTTPS endpoints, the metadata check honors `CURL_CA_BUNDLE`, `SSL_CERT_FILE` and `SSL_CERT_DIR`.
+
+**Bare Codex.** Direct `codex -p magnitude` skips discovery and dynamic context and effort settings. During offline sync, `sync-codex-agent.sh` copies a safe, explicit `magnitude.codex.upstream_model` into the static card and catalog. **Without a synced explicit ID, bare Codex has no usable target.** An empty, unsafe or reserved ID (including a native catalog collision) leaves the `magnitude` placeholder in place. Re-sync to change this static target. The launchers, runners and desktop continue to discover the active or only model even when the synced ID is stale.
+
+Switching models through the launchers, runners or desktop requires no sync. Both runtimes connect directly. Only the runtime paths shown above are supported, with an optional trailing slash. Custom paths fail even with an explicit model ID. The Codex card defaults to `danger-full-access`. For read-only runs pass `--sandbox read-only` to the Codex runner.
 
 ### Runner results
 
@@ -519,7 +545,7 @@ selects the model, and the session pool is shared. Ask Codex to resume through t
 (`gpt-6-sol_codex resume <session-id>`) or pass `-p` explicitly
 (`codex resume -p gpt-6-sol <session-id>`). Plain `codex resume <session-id>` can restore the
 session's last selected model instead of the base config's default. The eleven
-third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`, `local`) and the seven subscription-backed OpenAI
+third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`, `magnitude`) and the seven subscription-backed OpenAI
 profiles (`gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`) are versioned in this repository under `codex-agent/profiles/`;
 `business` keeps its own CODEX_HOME (`~/.codex-agent/business`, a separate account). The shared base config remains
 machine-owned except for the marked provider registry managed by this repository.
@@ -566,7 +592,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `qwen` | `qwen3.8-max` | dashscope.aliyuncs.com | 8792 | + patched catalog + message-id prefix fix |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |
 | `minimax` | `MiniMax-M4` | api.minimax.cn | 8797 | authored compatibility catalog |
-| `local` | Selected at launch | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
+| `magnitude` | Selected at launch | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
 | `gpt-6-astra-max` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
@@ -575,11 +601,11 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
 | `gpt-6-luna` | `gpt-6-luna` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
 
-All ten managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `local` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
+All ten managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `magnitude` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
 
 The compatibility flags `agent_message_fix`, `native_agent_request_flatten`, and `native_agent_response_restore` are route-level only and default to off: enable them explicitly in each route; file-level defaults do not apply. Existing legacy flags retain their historical inheritance. Kimi enables both for its advertised `multi_agent_v1` / `collaboration` groups; MiMo Flash enables response restoration only. The request-local map restores only missing/null namespaces on advertised native function calls, preserving their arguments and IDs. Unrelated MCP/Code Mode groups and history remain intact. Active mapped Responses require identity response encoding and SSE or JSON; SSE is relayed incrementally with an 8 MiB per-event limit (also the nonstream JSON limit). Guardian requests explicitly bypass both stages. Kimi request flattening and mapping use only top-level `tools` native descriptors. MiMo Flash's response-only map reads native descriptors from the current request's top-level `tools` and immediate `input[type=additional_tools].tools` containers, preserving the complete request bytes.
 
-Cloud credentials come from the private connection JSON and are added by the shim. `local` needs none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and `business` keeps its own login under `~/.codex-agent/business/`.
+Cloud credentials come from the private connection JSON and are added by the shim. `magnitude` needs none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and `business` keeps its own login under `~/.codex-agent/business/`.
 
 Set up or update the profiles:
 
@@ -630,7 +656,7 @@ Code Mode/Responses Lite and `additional_tools`. Native 0.162.1 has stable/defau
 `code_mode_host`; its key stays omitted, including isolation's existing `code_mode=false` configuration.
 Required Code Mode needs the installed native host and a working kernel sandbox. Explicit host false
 fails visibly. MiMo's route-wide `json_schema` → `json_object` downgrade applies to ordinary sessions
-and guardians and loses schema enforcement. The local profile alone retains the compatible native
+and guardians and loses schema enforcement. The Magnitude profile alone retains the compatible native
 direct-session donor, chosen by capabilities rather than a fixed model ID; GPT/business are unchanged.
 
 The generator gets the native source with `codex debug models --bundled` in an empty home, then validates
@@ -692,12 +718,12 @@ unchanged; inspect that line separately. To roll back, close the session again a
 
 The shared home's base `config.toml` sets `"workspace-write"` to confine writes to the workspace.
 `[sandbox_workspace_write] network_access = true` keeps the network open. Routes that use the shim require it to be running.
-Set `sandbox_mode` in a model card to override the base policy. The Codex local card defaults to
-`"danger-full-access"` with no sandbox. Local supports interactive CLI, Codex desktop and runner dispatch.
-Use `codex-agent-run --provider local --sandbox read-only` to explicitly select a read-only runner sandbox.
+Set `sandbox_mode` in a model card to override the base policy. The Codex Magnitude card defaults to
+`"danger-full-access"` with no sandbox. Magnitude supports interactive CLI, Codex desktop and runner dispatch.
+Use `codex-agent-run --provider magnitude --sandbox read-only` to explicitly select a read-only runner sandbox.
 Re-run `./scripts/sync-codex-agent.sh` after editing a card.
 
-`local` connects directly to `local.codex` (default `http://127.0.0.1:10100/inference/v1`) without a shim.
+`magnitude` connects directly to `magnitude.codex` (default `http://127.0.0.1:10100/inference/v1`) without a shim.
 Its route is in the shared provider registry.
 
 ## Usage
@@ -922,7 +948,7 @@ codex-agent/
     mimo-flash/config.toml
     minimax/config.toml
     qwen/config.toml
-    local/config.toml
+    magnitude/config.toml
     gpt-6-astra/config.toml
     gpt-6-astra-x/config.toml
     gpt-6-astra-max/config.toml
@@ -939,7 +965,7 @@ config/
   endpoints.example.json
 scripts/
   agent-endpoint.py
-  local_magnitude.py
+  magnitude_discovery.py
   validate-skill.py
   agent-tools.zsh
   claude-agent-run
@@ -972,7 +998,7 @@ skills/<skill-name>/agents/openai.yaml
 install.sh
 config/endpoints.example.json
 scripts/agent-endpoint.py
-scripts/local_magnitude.py
+scripts/magnitude_discovery.py
 scripts/validate-skill.py
 scripts/agent-tools.zsh
 scripts/claude-agent-run
@@ -1026,7 +1052,7 @@ Sync the Codex agent profiles, shim scripts and routes:
 
 The skill sync validates first, then copies every skill directory to existing local targets (`~/.codex/skills`, `~/.claude/skills`, and `~/.gemini/config/skills`); when Antigravity is detected (`~/.gemini/config`, `~/.gemini/antigravity-cli`, or `agy` on `PATH`), `~/.gemini/config/skills` is created automatically if missing. In Antigravity CLI, run `/skills reload` or open a new conversation to reload updated skills. The agent-tools sync installs
 the launcher to `~/.config/zsh/agent-tools.zsh` with mode `600` and the runners to `~/.local/bin` with mode `755`.
-`sync-agent-tools.sh` and `sync-codex-agent.sh` install `scripts/local_magnitude.py` alongside their respective
+`sync-agent-tools.sh` and `sync-codex-agent.sh` install `scripts/magnitude_discovery.py` alongside their respective
 `agent-endpoint.py` copies in `~/.local/bin` and `~/.codex-agent/bin` as a non-executable module (mode `644`).
 Both backup scripts include the module when present. After restoring an older archive without it, run both sync scripts before using Magnitude.
 The codex-agent sync updates only the marked provider block in the shared base `config.toml`, writes each model card

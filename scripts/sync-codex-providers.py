@@ -8,6 +8,7 @@ managed provider ID is an ownership conflict, so stop instead of overwriting it.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import stat
 import tempfile
@@ -55,7 +56,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--base", required=True, type=Path)
     ap.add_argument("--registry", required=True, type=Path)
-    ap.add_argument("--local-base-url", help="User-owned local model endpoint")
+    ap.add_argument("--magnitude-base-url", help="User-owned Magnitude endpoint")
     args = ap.parse_args()
 
     base = args.base
@@ -67,19 +68,26 @@ def main() -> int:
     try:
         original = base.read_text() if existed else ""
         registry_text = args.registry.read_text()
-        if args.local_base_url:
+        if args.magnitude_base_url is not None:
+            # This script can also be called directly. Apply the same URL
+            # boundary as the launcher before writing a shared registry.
+            helper = Path(__file__).resolve().with_name("agent-endpoint.py")
+            spec = importlib.util.spec_from_file_location("sync_endpoint", helper)
+            endpoint = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(endpoint)
+            endpoint.validate_magnitude_url(args.magnitude_base_url, "codex")
             active = False
             count = 0
             rendered = []
             for line in registry_text.splitlines(keepends=True):
                 if re.match(r"^[ \t]*\[", line):
-                    active = bool(re.match(r"^[ \t]*\[model_providers\.local_llama\][ \t]*(?:#.*)?$", line.rstrip()))
+                    active = bool(re.match(r"^[ \t]*\[model_providers\.magnitude\][ \t]*(?:#.*)?$", line.rstrip()))
                 if active and re.match(r"^[ \t]*base_url[ \t]*=", line):
-                    line = "base_url = " + json.dumps(args.local_base_url) + "\n"
+                    line = "base_url = " + json.dumps(args.magnitude_base_url.rstrip("/")) + "\n"
                     count += 1
                 rendered.append(line)
             if count != 1:
-                raise ValueError("cannot replace local_llama base_url: expected one single-line setting in registry")
+                raise ValueError("cannot replace magnitude base_url: expected one single-line setting in registry")
             registry_text = "".join(rendered)
         result = compose(original, registry_text)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:

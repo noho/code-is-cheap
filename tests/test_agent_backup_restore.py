@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ('agent-run-result.py', 'agent-sandbox', 'agent-sandbox-launch.mjs',
-         'install-agent-sandbox.sh', 'local_magnitude.py')
+         'install-agent-sandbox.sh', 'magnitude_discovery.py')
 NODE = shutil.which('node')
 RSYNC = shutil.which('rsync')
 
@@ -161,8 +161,8 @@ else:
 
     def test_four_tools_restore_modes_rollback_catalog_home_and_private_data(self):
         self.package(self.source)
-        local_home = '.codex-agent/app-data/local/' + 'a'*64 + '/home'
-        catalog = '.codex/model-catalogs/local-' + 'b'*64 + '.json'
+        local_home = '.codex-agent/app-data/magnitude/' + 'a'*64 + '/home'
+        catalog = '.codex/model-catalogs/magnitude-' + 'b'*64 + '.json'
         self.write(self.source, catalog, 'catalog fixture')
         self.write(self.source, local_home + '/config.toml',
                    f'model_catalog_json = "{self.source}/{catalog}"\n')
@@ -182,7 +182,7 @@ else:
         for tool in TOOLS:
             restored = target / '.local/bin' / tool
             self.assertEqual(restored.read_bytes(), (self.source / '.local/bin' / tool).read_bytes())
-            self.assertEqual(restored.stat().st_mode & 0o777, 0o644 if tool == 'local_magnitude.py' else 0o755)
+            self.assertEqual(restored.stat().st_mode & 0o777, 0o644 if tool == 'magnitude_discovery.py' else 0o755)
             old = rollbacks[0] / '.local/bin' / tool
             self.assertEqual(old.read_text(), 'old ' + tool)
             self.assertEqual(old.stat().st_mode & 0o777, 0o711)
@@ -407,7 +407,7 @@ backupsysfiles
         backup = self.run_function()
         for tool in TOOLS:
             self.assertEqual((backup / tool).read_bytes(), (self.source / '.local/bin' / tool).read_bytes())
-            self.assertEqual((backup / tool).stat().st_mode & 0o777, 0o644 if tool == 'local_magnitude.py' else 0o755)
+            self.assertEqual((backup / tool).stat().st_mode & 0o777, 0o644 if tool == 'magnitude_discovery.py' else 0o755)
         self.assertIn('sandbox_runtime_version=0.0.79', (backup / 'agent-sandbox-runtime.txt').read_text())
         self.assertFalse((backup / 'srt').exists())
         self.assertFalse((backup / '.codex/node_modules').exists())

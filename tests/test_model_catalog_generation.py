@@ -40,7 +40,7 @@ HASHES = {
 NATIVE = {'models': [
     {'slug': 'codex-auto-review', 'tool_mode': 'code_mode_only', 'use_responses_lite': True,
      'base_instructions': 'Synthetic guardian security', 'security_extension': {'keep': True}},
-    {'slug': 'renamed-direct', 'base_instructions': 'Synthetic local instructions',
+    {'slug': 'renamed-direct', 'base_instructions': 'Synthetic magnitude instructions',
      'shell_type': 'unified_exec', 'use_responses_lite': False, 'experimental_supported_tools': [],
      'future_schema_field': {'enabled': True}},
 ]}
@@ -62,43 +62,43 @@ def stage_cards(home, cards=None):
 
 
 class SessionTemplateTests(unittest.TestCase):
-    """The native direct-session donor is used only by local."""
+    """The native direct-session donor is used only by magnitude."""
     def setUp(self):
         module.warnings.clear()
         self.direct = copy.deepcopy(NATIVE['models'][1])
 
-    def test_local_donor_can_be_renamed_and_is_deep_copied(self):
+    def test_magnitude_donor_can_be_renamed_and_is_deep_copied(self):
         for slug in ('gpt-5.5', 'future-direct-model'):
             donor = self.direct | {'slug': slug}
             catalog = {'models': [NATIVE['models'][0], donor]}
-            session = module.session_entry(catalog, 'local-model', 1000000)
+            session = module.session_entry(catalog, 'magnitude-model', 1000000)
             self.assertEqual(session['base_instructions'], donor['base_instructions'])
             self.assertEqual(session['tool_mode'], 'direct')
             session['future_schema_field']['enabled'] = False
             self.assertTrue(donor['future_schema_field']['enabled'])
 
-    def test_incompatible_local_donors_fail_closed(self):
+    def test_incompatible_magnitude_donors_fail_closed(self):
         for changed in ({'tool_mode': 'code_mode_only'}, {'shell_type': 'default'},
                         {'use_responses_lite': True}, {'experimental_supported_tools': ['clock']},
                         {'base_instructions': ''}, {'slug': 'codex-auto-review'}):
             with self.subTest(changed=changed):
-                self.assertIsNone(module.session_entry({'models': [self.direct | changed]}, 'local', 100))
+                self.assertIsNone(module.session_entry({'models': [self.direct | changed]}, 'magnitude', 100))
         self.assertIsNone(module.session_entry({'models': [self.direct]}, self.direct['slug'], 100))
 
-    def test_local_static_fallback_skips_native_collisions_and_unsafe_ids(self):
+    def test_magnitude_static_fallback_skips_native_collisions_and_unsafe_ids(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
             stage_cards(home)
-            path = home/'local.config.toml'
+            path = home/'magnitude.config.toml'
             original = path.read_bytes()
             for model in ('', 'codex-auto-review', self.direct['slug'], 'x'*513, 'bad\0id'):
-                module.stage_local_default(NATIVE, home, model)
+                module.stage_magnitude_default(NATIVE, home, model)
                 self.assertEqual(path.read_bytes(), original)
             custom = 'vendor/model&tag|$(false)[1m]'
-            module.stage_local_default(NATIVE, home, custom)
+            module.stage_magnitude_default(NATIVE, home, custom)
             self.assertEqual(tomllib.loads(path.read_text())['model'], custom)
             with patch.object(module, 'CATALOG_DIR', home/'model-catalogs'):
-                self.assertEqual(module.assemble(NATIVE, 'local', home)['models'][-1]['slug'], custom)
+                self.assertEqual(module.assemble(NATIVE, 'magnitude', home)['models'][-1]['slug'], custom)
 
 
 class OfficialAssemblyTests(unittest.TestCase):
@@ -287,7 +287,7 @@ class NativeParserTests(unittest.TestCase):
     def setUpClass(cls):
         cls.native = module.run_codex_debug_models()
 
-    def test_all_assembled_profiles_parse_and_local_fallback_is_preserved(self):
+    def test_all_assembled_profiles_parse_and_magnitude_fallback_is_preserved(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp); stage_cards(home)
             with patch.object(module,'CATALOG_DIR',home/'model-catalogs'):
@@ -296,10 +296,10 @@ class NativeParserTests(unittest.TestCase):
                     path = home / f'{profile}.json'; path.write_text(json.dumps(output))
                     parsed = module.native_models(path)
                     self.assertIn('models',parsed)
-                    if profile == 'local':
+                    if profile == 'magnitude':
                         self.assertEqual(output['models'][:-1], module.patch(copy.deepcopy(self.native))[0]['models'])
                         selected = output['models'][-1]
-                        self.assertEqual(selected['slug'], tomllib.loads((home/'local.config.toml').read_text())['model'])
+                        self.assertEqual(selected['slug'], tomllib.loads((home/'magnitude.config.toml').read_text())['model'])
                         self.assertEqual(selected['default_reasoning_level'], 'max')
                         self.assertEqual([x['effort'] for x in selected['supported_reasoning_levels']], ['max'])
 
@@ -420,29 +420,99 @@ if fail:sys.exit(72)
 sys.exit(r.returncode)
 ''')
 
-    def test_offline_local_default_and_empty_override_stage_matching_pairs(self):
+    def test_offline_magnitude_default_and_empty_override_stage_matching_pairs(self):
         private = self.home.parent/'.config/agent-tools/endpoints.json'
         private.parent.mkdir(parents=True)
         factory = json.loads((self.repo/'config/endpoints.example.json').read_text())
-        local = factory['default']['local']
-        self.assertEqual(local['codex']['upstream_model'], '')
-        local['claude']['api_key'] = 'fixture-secret'
+        magnitude = factory['default']['magnitude']
+        self.assertEqual(magnitude['codex']['upstream_model'], '')
+        magnitude['claude']['api_key'] = 'fixture-secret'
+        magnitude['claude']['base_url'] = 'http://192.168.1.20:10100/inference/anthropic'
+        magnitude['codex']['base_url'] = 'https://studio.lan:9443/inference/v1/'
         model = 'hf:owner/saved/model.gguf'
-        local['codex']['upstream_model'] = model
+        magnitude['codex']['upstream_model'] = model
         self.script('curl', 'raise AssertionError("sync must be offline")')
-        for expected in (model, 'local'):
+        for expected in (model, 'magnitude'):
             private.write_text(json.dumps(factory))
             private.chmod(0o600)
             before = private.read_bytes()
             done = self.run_sync()
             self.assertEqual(done.returncode, 0, done.stderr)
-            card = (self.home/'local.config.toml').read_text()
-            catalog = (self.home/'model-catalogs/local.json').read_text()
+            card = (self.home/'magnitude.config.toml').read_text()
+            catalog = (self.home/'model-catalogs/magnitude.json').read_text()
             self.assertEqual(tomllib.loads(card)['model'], expected)
             self.assertEqual(json.loads(catalog)['models'][-1]['slug'], expected)
-            self.assertNotIn('fixture-secret', card + catalog + done.stdout + done.stderr)
+            config = (self.home/'config.toml').read_text()
+            provider = tomllib.loads(config)['model_providers']['magnitude']
+            self.assertEqual(provider['base_url'], 'https://studio.lan:9443/inference/v1')
+            self.assertNotIn('fixture-secret', config + card + catalog + done.stdout + done.stderr)
             self.assertEqual(private.read_bytes(), before)
-            factory['override'] = {'local': {'codex': local['codex'] | {'upstream_model': ''}}}
+            factory['override'] = {'magnitude': {'codex': magnitude['codex'] | {'upstream_model': ''}}}
+
+    def stage_retired_profile(self):
+        base = self.home/'config.toml'
+        base.write_text(base.read_text() + '\n# BEGIN code-is-cheap managed model providers\n'
+                        '[model_providers.local_llama]\nname="retired"\n'
+                        '# END code-is-cheap managed model providers\n')
+        card = self.home/'local.config.toml'
+        card.write_text('# `codex -p local` model card. Layered over the shared-home base config\n'
+                        'model = "obsolete-model"\nmodel_provider = "local_llama"\n')
+        card.chmod(0o600)
+        self.snapshot[card] = (card.read_bytes(), 0o600)
+        self.snapshot[base] = (base.read_bytes(), 0o640)
+        return card
+
+    def test_magnitude_sync_retires_managed_card_and_ignores_old_private_settings(self):
+        old = self.stage_retired_profile()
+        history = self.home/'sessions/old.jsonl'
+        history.parent.mkdir()
+        history.write_text('preserved')
+        private = self.home.parent/'.config/agent-tools/endpoints.json'
+        private.parent.mkdir(parents=True)
+        obsolete = dict(base_url='http://obsolete.invalid/v1', upstream_model='obsolete-model', api_key='')
+        private.write_text(json.dumps({'default': {'local': {'codex': obsolete}}, 'override': {'local': False}}))
+        private.chmod(0o600)
+        before = private.read_bytes()
+        done = self.run_sync()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(old.exists())
+        archived, = self.home.glob('.retired-local.*/local.config.toml')
+        self.assertEqual(archived.read_bytes(), self.snapshot[old][0])
+        providers = tomllib.loads((self.home/'config.toml').read_text())['model_providers']
+        self.assertNotIn('local_llama', providers)
+        self.assertEqual(providers['magnitude']['base_url'], 'http://127.0.0.1:10100/inference/v1')
+        self.assertEqual(tomllib.loads((self.home/'magnitude.config.toml').read_text())['model'], 'magnitude')
+        self.assertNotIn('obsolete-model', (self.home/'model-catalogs/magnitude.json').read_text())
+        self.assertTrue((self.home.parent/'.codex-agent/bin/magnitude_discovery.py').is_file())
+        old.write_text('model = "user-owned"\n')
+        done = self.run_sync()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(old.read_text(), 'model = "user-owned"\n')
+        self.assertEqual(history.read_text(), 'preserved')
+        self.assertEqual(private.read_bytes(), before)
+
+    def test_magnitude_conversion_failure_restores_registry_and_both_namespaces(self):
+        self.stage_retired_profile()
+        for filename in ('magnitude.config.toml', 'model-catalogs/magnitude.json'):
+            path = self.home/filename
+            path.write_text('preexisting '+filename)
+            path.chmod(0o600)
+            self.snapshot[path] = (path.read_bytes(), 0o600)
+        self.inject('cmp', 1)
+        done = self.run_sync()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('magnitude.config.toml', done.stdout)
+        self.assert_restored()
+
+    def test_retirement_failure_restores_old_card_after_move(self):
+        self.stage_retired_profile()
+        self.script('mv', f'''import sys, subprocess
+result = subprocess.run([{shutil.which("mv")!r}, *sys.argv[1:]])
+sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
+''')
+        done = self.run_sync()
+        self.assertEqual(done.returncode, 71, done.stderr)
+        self.assert_restored()
 
     def test_success_repeat_bytes_modes_and_no_service_actions(self):
         business = self.root / 'home/.codex-agent/business'; business.mkdir(parents=True)

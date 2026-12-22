@@ -28,8 +28,8 @@ base_url = "http://127.0.0.1:8790/coding/v1"
 wire_api = "responses"
 requires_openai_auth = false
 
-[model_providers.local_llama]
-name = "Local Magnitude"
+[model_providers.magnitude]
+name = "Magnitude"
 base_url = "http://127.0.0.1:10100/inference/v1"
 wire_api = "responses"
 requires_openai_auth = false

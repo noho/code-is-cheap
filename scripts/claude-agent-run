@@ -15,12 +15,12 @@ readonly DEFAULT_AGENT_TOOLS_FILE="$HOME/.config/zsh/agent-tools.zsh"
 usage() {
   cat <<'EOF'
 Usage:
-  claude-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|kimi|glm|glm-flash|local|hy|minimax> [options] --prompt <text>
+  claude-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|kimi|glm|glm-flash|magnitude|hy|minimax> [options] --prompt <text>
   claude-agent-run --provider <provider> [options] --prompt-file <path>
   printf '%s' '<prompt>' | claude-agent-run --provider <provider> [options]
 
 Required:
-  --provider <name>          Model provider: ds-flash, mimo, mimo-fast, mimo-flash, qwen, kimi, glm, glm-flash, local, hy, or minimax.
+  --provider <name>          Model provider: ds-flash, mimo, mimo-fast, mimo-flash, qwen, kimi, glm, glm-flash, magnitude, hy, or minimax.
 
 Prompt input (choose one):
   --prompt <text>            Prompt text.
@@ -68,8 +68,8 @@ Examples:
 
   claude-agent-run --provider glm --prompt-file task.md -- --verbose
 
-  claude-agent-run --provider local --cwd ~/workspace/project \
-    --prompt 'Review this repository with the local model'
+  claude-agent-run --provider magnitude --cwd ~/workspace/project \
+    --prompt 'Review this repository with Magnitude'
 
 Parallel runs:
   claude-agent-run --provider ds-flash --cwd ~/workspace/project --instance dsflash-01 --prompt-file task-a.md --output dsflash-01.json &
@@ -239,7 +239,7 @@ while (( $# > 0 )); do
       shift
       ;;
     --list-providers)
-      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash local hy minimax
+      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax
       exit 0
       ;;
     -h|--help)
@@ -293,8 +293,8 @@ case "$provider" in
     provider="glm-flash"
     runner="glm-flash_claude"
     ;;
-  local)
-    runner="local_claude"
+  magnitude)
+    runner="magnitude_claude"
     ;;
   hy|hunyuan)
     provider="hy"

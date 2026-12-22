@@ -84,7 +84,7 @@ class ProviderRegistryTests(unittest.TestCase):
         for card in (ROOT / "codex-agent/profiles").glob("*/config.toml"):
             data = tomllib.loads(card.read_text())
             provider_id = data.get("model_provider", "openai")
-            if provider_id in {"openai", "local_llama"}:
+            if provider_id in {"openai", "magnitude"}:
                 continue
             with self.subTest(card=card.parent.name):
                 provider = providers[provider_id]
@@ -108,17 +108,22 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertEqual(data["projects"]["/work"]["trust_level"], "trusted")
         self.assertIn("kimi", data["model_providers"])
 
-    def test_local_url_override_handles_comments_and_preserves_base_on_failure(self):
+    def test_magnitude_url_override_handles_comments_and_preserves_base_on_failure(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             base = root / "config.toml"
             registry = root / "registry.toml"
-            registry.write_text(REGISTRY.read_text().replace('[model_providers.local_llama]', '[model_providers.local_llama]\n# see [docs]'))
-            command = [sys.executable, str(SYNC), '--base', str(base), '--registry', str(registry), '--local-base-url', 'http://127.0.0.1:9999/custom/v1']
+            registry.write_text(REGISTRY.read_text().replace('[model_providers.magnitude]', '[model_providers.magnitude]\n# see [docs]'))
+            command = [sys.executable, str(SYNC), '--base', str(base), '--registry', str(registry), '--magnitude-base-url', 'http://127.0.0.1:9999/inference/v1']
             first = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(first.returncode, 0, first.stderr)
-            self.assertEqual(tomllib.loads(base.read_text())['model_providers']['local_llama']['base_url'], 'http://127.0.0.1:9999/custom/v1')
+            self.assertEqual(tomllib.loads(base.read_text())['model_providers']['magnitude']['base_url'], 'http://127.0.0.1:9999/inference/v1')
             snapshot = base.read_bytes()
+            for invalid in ('', 'http://host/custom/v1', 'https://secret@host/inference/v1'):
+                bad = subprocess.run(command[:-1]+[invalid], capture_output=True, text=True)
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertNotIn('secret', bad.stderr)
+                self.assertEqual(base.read_bytes(), snapshot)
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 0)
             self.assertEqual(base.read_bytes(), snapshot)
             registry.write_text('[model_providers.other]\nname="Other"\n')

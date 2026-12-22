@@ -28,7 +28,7 @@ shim_label="com.leo.codex-auto-review-shim"
 # Validate effective settings (local overrides + defaults), without writing user files.
 python3 "$repo_root/scripts/agent-endpoint.py" --check
 SHIM_ROUTES="$repo_root/codex-agent/shim-routes.json" python3 "$repo_root/codex-agent/bin/codex-auto-review-shim" --routes >/dev/null
-local_base_url="$(python3 "$repo_root/scripts/agent-endpoint.py" --provider local --runtime codex)"
+magnitude_base_url="$(python3 "$repo_root/scripts/agent-endpoint.py" --provider magnitude --runtime codex)"
 
 mkdir -p "$target_root"
 mkdir -p "$shared_home/model-catalogs"
@@ -37,6 +37,7 @@ mkdir -p "$shared_home/model-catalogs"
 stage_dir="$(mktemp -d "$shared_home/.catalog-stage.XXXXXX")"
 recovery_active=false
 keep_backups=false
+retired_card=""
 attempted=()
 destinations=()
 backups=()
@@ -45,6 +46,9 @@ cleanup_conversion() {
   local rc=$? index dest tmp
   trap - EXIT
   if [[ "$recovery_active" == true ]]; then
+    if [[ -n "$retired_card" && -f "$retired_card" && ! -e "$shared_home/local.config.toml" ]]; then
+      mv "$retired_card" "$shared_home/local.config.toml" || keep_backups=true
+    fi
     # Registry is restored only when this block changed its bytes/absence.
     if [[ "${original_present[0]}" == true ]]; then
       if ! cmp -s "${backups[0]}" "${destinations[0]}"; then attempted+=(0); fi
@@ -90,8 +94,8 @@ done
 # Pass only the effective model ID as data. No inference service is needed.
 # The generator reads staged cards but validates their final installed paths.
 # A catalog failure leaves every installed card and catalog as it was.
-python3 "$repo_root/scripts/agent-endpoint.py" --provider local --runtime codex --field upstream_model |
-  python3 "$repo_root/scripts/patch-codex-model-catalog.py" --stage-local-default \
+python3 "$repo_root/scripts/agent-endpoint.py" --provider magnitude --runtime codex --field upstream_model |
+  python3 "$repo_root/scripts/patch-codex-model-catalog.py" --stage-magnitude-default \
     --cards-dir "$stage_dir/cards" \
     --output-dir "$stage_dir/catalogs"
 
@@ -131,7 +135,7 @@ recovery_active=true
 python3 "$repo_root/scripts/sync-codex-providers.py" \
   --base "$shared_home/config.toml" \
   --registry "$repo_root/codex-agent/model-providers.toml" \
-  --local-base-url "$local_base_url"
+  --magnitude-base-url "$magnitude_base_url"
 for ((slot=1; slot<${#destinations[@]}; slot++)); do
   src="${sources[slot-1]}"
   dest="${destinations[slot]}"
@@ -149,6 +153,17 @@ for ((slot=1; slot<${#destinations[@]}; slot++)); do
     exit 1
   fi
 done
+# Retire only the former repository card, after every new pair has verified.
+# Keep the original bytes outside Codex's profile search path. Never move
+# symlinks, arbitrary user profiles, catalogs or saved sessions.
+old_card="$shared_home/local.config.toml"
+if [[ ! -L "$old_card" && -f "$old_card" ]] &&
+   grep -Fq '# `codex -p local` model card.' "$old_card" &&
+   grep -Fxq 'model_provider = "local_llama"' "$old_card"; then
+  retired_card="$(mktemp -d "$shared_home/.retired-local.XXXXXX")/local.config.toml"
+  mv "$old_card" "$retired_card"
+  echo "Archived retired local profile at $retired_card"
+fi
 recovery_active=false
 
 # --- shim + launcher scripts ------------------------------------------------
@@ -160,7 +175,7 @@ for src in "$repo_root"/codex-agent/bin/*; do
 done
 
 # --- shim routes ------------------------------------------------------------
-install -m 644 "$repo_root/scripts/local_magnitude.py" "$target_root/bin/local_magnitude.py"
+install -m 644 "$repo_root/scripts/magnitude_discovery.py" "$target_root/bin/magnitude_discovery.py"
 install -m 755 "$repo_root/scripts/agent-endpoint.py" "$target_root/bin/agent-endpoint.py"
 install -m 600 "$repo_root/config/endpoints.example.json" "$target_root/bin/agent-endpoints.defaults.json.tmp.$$"
 mv "$target_root/bin/agent-endpoints.defaults.json.tmp.$$" "$target_root/bin/agent-endpoints.defaults.json"
