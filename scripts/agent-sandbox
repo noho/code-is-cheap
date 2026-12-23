@@ -26,6 +26,11 @@ VALUE_OPTIONS = {"--provider", "--cwd", "--prompt", "--prompt-file", "--output",
                  "--stderr", "--last-message", "--instance", "--output-format", "--thread-source",
                  "--canary-file", "--canary-expected", "--artifact"}
 SWITCH_OPTIONS = {"--full-access", "--no-persist", "--skip-git-repo-check", "--detail"}
+BUSINESS_PROVIDERS = {"business", "business-x", "business-max"}
+CODEX_SUBSCRIPTIONS = BUSINESS_PROVIDERS | {
+    "gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max",
+    "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna",
+}
 MODEL_KEYS = {"model", "model_provider", "model_reasoning_effort", "model_reasoning_summary",
               "model_context_window", "model_auto_compact_token_limit", "model_catalog_json",
               "model_verbosity", "model_max_output_tokens"}
@@ -179,6 +184,8 @@ def parse_runner(command, cwd):
             if i + 1 >= len(command) or (option in values and option != "--artifact"):
                 raise ValueError(f"missing or duplicate runner option: {option}")
             value = command[i + 1]
+            if option == "--provider" and value == "biz" and Path(command[0]).name == "codex-agent-run":
+                value = "business"
             if option == "--cwd":
                 if absolute(value) != cwd:
                     raise ValueError("runner --cwd differs from envelope --cwd")
@@ -281,13 +288,20 @@ def require_readable(path, denies):
 
 
 def codex_source(provider):
-    return Path.home() / (".codex-agent/business" if provider == "business" else ".codex")
+    return Path.home() / (".codex-agent/business" if provider in BUSINESS_PROVIDERS else ".codex")
 
 
 def codex_documents(provider, denies):
     source = codex_source(provider)
     base = source / "config.toml"
-    card = base if provider == "business" else source / f"{provider}.config.toml"
+    card = source / f"{provider}.config.toml"
+    if provider in BUSINESS_PROVIDERS:
+        auth = source / "auth.json"
+        if any(p.is_symlink() for p in (source, base, card, auth)):
+            raise ValueError(f"business requires independent files in {source}")
+        require_readable(auth, denies)
+        if auth.stat().st_nlink > 1:
+            raise ValueError(f"business requires independent auth: {auth}")
     for path in {base, card}:
         require_readable(path, denies)
     base_doc, card_doc = (tomllib.loads(p.read_text()) for p in (base, card))
@@ -365,8 +379,7 @@ def prepare_codex(provider, state, denies, magnitude_url=None):
     home = state / "codex"
     home.mkdir()
     (home / "config.toml").write_text(toml_text(config))
-    if provider != "business":
-        (home / f"{provider}.config.toml").write_text("")
+    (home / f"{provider}.config.toml").write_text("")
     rules = source / "rules"
     if rules.exists():
         if not rules.is_dir():
@@ -650,10 +663,11 @@ def main():
             raise ValueError(f"output is denied: {path}")
     helper = connection_helper()
     require_readable(Path(__file__).resolve().with_name("agent-endpoint.py"), denies)
-    require_readable(helper.user_path(), denies) if helper.user_path().exists() else None
     # Check keys without printing their values; preserve current default/override routing.
     provider = options["--provider"]
-    if runtime == "claude" or provider not in {"gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max", "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna", "business"}:
+    if runtime == "claude" or provider not in CODEX_SUBSCRIPTIONS:
+        if helper.user_path().exists():
+            require_readable(helper.user_path(), denies)
         connection = helper.connection(provider, runtime, require_key=True)
         if provider == "magnitude":
             require_readable(Path(__file__).resolve().with_name("magnitude_discovery.py"), denies)
@@ -682,6 +696,7 @@ def main():
     if runtime == "codex":
         home, route = prepare_codex(provider, state, denies, magnitude_url)
         env["AGENT_SANDBOX_CODEX_HOME"] = str(home)
+        env["AGENT_SANDBOX_CODEX_PROVIDER"] = provider
     else:
         route = connection["base_url"]
         home = state / "claude"
@@ -701,7 +716,7 @@ def main():
                                  "endpoint or tunnel before running agent-sandbox.") from error
             raise
     domains = [domain, *args.allow_domain]
-    if runtime == "codex" and provider in {"gpt-6-astra", "gpt-6-astra-x", "gpt-6-astra-max", "gpt-6-sol", "gpt-6-sol-x", "gpt-6-sol-max", "gpt-6-luna", "business"}:
+    if runtime == "codex" and provider in CODEX_SUBSCRIPTIONS:
         domains += ["auth.openai.com:443", "api.openai.com:443", "chatgpt.com:443"]
     writes = [str(state), *write_roots]
     # Runner outputs were already caller-selected sinks before runtime sandboxing.

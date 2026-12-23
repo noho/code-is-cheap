@@ -140,9 +140,16 @@ else
 fi
 
 if [[ "$runtime" == codex ]]; then
-  if [[ "$provider" == business ]]; then
+  if [[ "$provider" == business || "$provider" == business-x || "$provider" == business-max ]]; then
     profile_home="$HOME/.codex-agent/business"
-    [[ -r "$profile_home/config.toml" ]] || failures+=("codex profile 未部署: $profile_home/config.toml")
+    if [[ -L "$profile_home" || "$profile_home" -ef "$HOME/.codex" ||
+          "$profile_home/auth.json" -ef "$HOME/.codex/auth.json" ]]; then
+      failures+=("需要独立的 business home: $profile_home")
+    fi
+    for file in config.toml auth.json "$provider.config.toml"; do
+      [[ -f "$profile_home/$file" && -r "$profile_home/$file" && ! -L "$profile_home/$file" ]] ||
+        failures+=("business 文件缺失或不独立: $profile_home/$file")
+    done
   else
     profile_home="$HOME/.codex"
     [[ -r "$profile_home/$provider.config.toml" ]] || failures+=("codex 模型卡未部署: $profile_home/$provider.config.toml（跑 scripts/sync-codex-agent.sh）")

@@ -300,7 +300,7 @@ Prerequisites:
 - `python3` 3.11 or newer is required for URL resolution, connection helpers/runners and the standalone manual legacy recovery tool; `agent-endpoint.py` must be on `PATH` alongside the runners.
 - `~/.local/bin` is on `PATH` so the child-agent runners can be invoked by name.
 - The selected cloud runtime has a nonempty `api_key` in the private connection JSON.
-- Each Codex profile has its model card deployed at `~/.codex/<agent-id>.config.toml` (`business` excepted: `~/.codex-agent/business/config.toml`).
+- Each Codex profile has its model card deployed at `~/.codex/<agent-id>.config.toml` (Business cards live at `~/.codex-agent/business/<agent-id>.config.toml`).
 - For `magnitude`, complete [Magnitude setup](#magnitude-setup).
 
 Keep credentials only in the private connection JSON, outside the repository.
@@ -328,8 +328,8 @@ Available launchers:
 | Runtime | Launcher prefixes | Commands |
 | --- | --- | --- |
 | Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `magnitude`, `hy`, `minimax` | `<prefix>_claude [args...]` |
-| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `minimax`, `magnitude`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business` | `<prefix>_codex [args...]` |
-| Codex app | Same as Codex CLI | `<prefix>_codex_app [workspace]` |
+| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `kimi`, `glm`, `glm-flash`, `hy`, `minimax`, `magnitude`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business`, `business-x`, `business-max` | `<prefix>_codex [args...]` |
+| Codex app | All Codex CLI prefixes | `<prefix>_codex_app [workspace]` or `<prefix>_codex app [workspace]` |
 | Antigravity (`agy`) | `neon`, `neon-x`, `carbon`, `hydrogen`, `hydrogen-x` | `<prefix>_agy [args...]` |
 
 Use `--provider magnitude` with either runner. The Codex profile and private connection key are both `magnitude`.
@@ -349,7 +349,7 @@ Token Plan override examples below replace the complete URL/model/key tuple; key
 }}}
 ```
 
-The app launchers open a new Codex app instance with the selected profile and optional workspace. The desktop app reads `$CODEX_HOME/config.toml` in full (no `-p` layering), so each managed app instance gets its own **composed home** under its user-data directory (shared base + the selected model card, composed idempotently at launch by `compose-codex-app-config.py`) — the app starts on the selected model. These app homes have separate session histories. To select another model for a CLI conversation, use the shared-home CLI with an explicit profile, for example `gpt-6-sol_codex resume <session-id>` or `codex resume -p gpt-6-sol <session-id>`. Codex handles compatibility: same-provider model changes can warn; a different provider can make the saved thread read-only and offer continuation in a new chat (see below).
+The app launchers open a new Codex app instance with the selected profile and optional workspace. The desktop app reads `$CODEX_HOME/config.toml` in full (no `-p` layering), so each shared-account app instance gets its own **composed home** under its user-data directory (shared base + the selected model card, composed idempotently at launch by `compose-codex-app-config.py`) — the app starts on the selected model. These app homes have separate session histories. To select another model for a CLI conversation, use the shared-home CLI with an explicit profile, for example `gpt-6-sol_codex resume <session-id>` or `codex resume -p gpt-6-sol <session-id>`. Codex handles compatibility: same-provider model changes can warn; a different provider can make the saved thread read-only and offer continuation in a new chat (see below).
 
 ```bash
 mimo_claude --title
@@ -357,7 +357,10 @@ gpt-6-astra_codex --title
 gpt-6-astra-x_codex --title
 gpt-6-astra-x_codex app /path/to/workspace
 gpt-6-astra-x_codex_app /path/to/workspace
+business-x_codex resume <session-id>
 business_codex_app /path/to/workspace
+business-x_codex app /path/to/workspace
+business-max_codex_app /path/to/workspace
 ```
 
 `tmux-agents` discovers these pane titles but does not assign roles. Put the desired assignment in the current user
@@ -540,7 +543,7 @@ See [advanced sub-agent calls](skills/sub-agents/references/advanced.md) when se
 
 ## Codex Agent Profiles
 
-All managed profiles share one Codex home (`~/.codex`, Codex's default home — it must be a real directory; the desktop app's sandbox rejects symlink components in its writable paths): the base
+Outside Business, managed profiles share one Codex home (`~/.codex`, Codex's default home — it must be a real directory; the desktop app's sandbox rejects symlink components in its writable paths): the base
 `config.toml` carries policy and machine-local runtime state, and each profile is a model card at
 `~/.codex/<agent-id>.config.toml` layered in with `codex -p <agent-id>` — picking a card at launch
 selects the model, and the session pool is shared. Ask Codex to resume through the target model's launcher
@@ -549,7 +552,7 @@ selects the model, and the session pool is shared. Ask Codex to resume through t
 session's last selected model instead of the base config's default. The eleven
 third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`, `magnitude`) and the seven subscription-backed OpenAI
 profiles (`gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`) are versioned in this repository under `codex-agent/profiles/`;
-`business` keeps its own CODEX_HOME (`~/.codex-agent/business`, a separate account). The shared base config remains
+the CLI and runner share one Business CODEX_HOME across all three tiers (`~/.codex-agent/business`, a separate account). The shared base config remains
 machine-owned except for the marked provider registry managed by this repository.
 
 The launcher forwards native `resume` and its arguments to Codex, including session names, picker options,
@@ -570,8 +573,28 @@ The launcher leaves that flow to Codex without changing session metadata or sele
 `gpt-6-luna` the low-cost bulk work. Astra and Sol each have three providers: the base name uses high,
 `-x` uses xhigh, and `-max` uses max. All Astra variants select `gpt-6.3-astra`; all Sol variants select
 `gpt-6.1-sol`. Luna stays at max. These subscription providers use account login without API keys or shim.
-`sync-codex-agent.sh` copies the base Sol card's two defaults (GPT-6.1 Sol / high) into the separate
-`business` CODEX_HOME, leaving its account and other local settings intact.
+
+**Business** uses `gpt-6.3-astra` on a separate account. Prepare an independent
+`~/.codex-agent/business/config.toml` and run `./scripts/sync-codex-agent.sh`. Sync installs the three
+Astra cards there and updates only the base model and effort to Astra / high. It skips a missing config.
+If the Business home has no `auth.json`, run `business_codex login` to sign in. Normal launches, including
+runner and sandbox calls, require the Business login and never fall back to the personal account.
+
+The CLI and runner select a card per invocation, including resume. For example,
+`codex-agent-run --provider business-max --prompt-file task.md` uses max without changing the default.
+The runner alias `biz` selects `business` (high). Preflight uses canonical names.
+
+All three tiers support both app commands above. The high app keeps the original Business home and
+history. If its base model or effort differs from the high card, the launcher stops and requests a sync.
+For `business-x` and `business-max`, `compose-codex-app-config.py` uses only the Business base and
+matching card. Each tier keeps its own configuration and history in
+`~/.codex-agent/app-data/<provider>/home/`.
+
+When a tier has no `auth.json`, the launcher creates a private copy (mode `0600`) from the Business
+home. Unsafe links or a failed copy stop launch. Each app maintains its own copy. Refreshing, changing
+or removing the CLI login does not update or delete existing copies. To refresh a copy, quit that app,
+verify the Business login and remove only that tier’s `home/auth.json` before relaunching.
+
 `gpt_codex` selects `gpt-6-sol`, including its resume handling and arguments; runner aliases `sol` and `astra`
 still select their base high providers.
 
@@ -602,12 +625,15 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `gpt-6-sol-x` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
 | `gpt-6-luna` | `gpt-6-luna` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, max effort |
+| `business` | `gpt-6.3-astra` | OpenAI (Business login) | none | high effort, app default |
+| `business-x` | `gpt-6.3-astra` | OpenAI (Business login) | none | xhigh effort, CLI, runner and app |
+| `business-max` | `gpt-6.3-astra` | OpenAI (Business login) | none | max effort, CLI, runner and app |
 
 All ten managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `qwen`, `hy`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `magnitude` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
 
 The compatibility flags `agent_message_fix`, `native_agent_request_flatten`, and `native_agent_response_restore` are route-level only and default to off: enable them explicitly in each route; file-level defaults do not apply. Existing legacy flags retain their historical inheritance. Kimi enables both for its advertised `multi_agent_v1` / `collaboration` groups; MiMo Flash enables response restoration only. The request-local map restores only missing/null namespaces on advertised native function calls, preserving their arguments and IDs. Unrelated MCP/Code Mode groups and history remain intact. Active mapped Responses require identity response encoding and SSE or JSON; SSE is relayed incrementally with an 8 MiB per-event limit (also the nonstream JSON limit). Guardian requests explicitly bypass both stages. Kimi request flattening and mapping use only top-level `tools` native descriptors. MiMo Flash's response-only map reads native descriptors from the current request's top-level `tools` and immediate `input[type=additional_tools].tools` containers, preserving the complete request bytes.
 
-Cloud credentials come from the private connection JSON and are added by the shim. `magnitude` needs none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and `business` keeps its own login under `~/.codex-agent/business/`.
+Cloud credentials come from the private connection JSON and are added by the shim. `magnitude` needs none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and Business uses a separate login under `~/.codex-agent/business/` with private copies for the xhigh and max apps.
 
 Set up or update the profiles:
 
@@ -1057,9 +1083,9 @@ the launcher to `~/.config/zsh/agent-tools.zsh` with mode `600` and the runners 
 `sync-agent-tools.sh` and `sync-codex-agent.sh` install `scripts/magnitude_discovery.py` alongside their respective
 `agent-endpoint.py` copies in `~/.local/bin` and `~/.codex-agent/bin` as a non-executable module (mode `644`).
 Both backup scripts include the module when present. After restoring an older archive without it, run both sync scripts before using Magnitude.
-The codex-agent sync updates only the marked provider block in the shared base `config.toml`, writes each model card
+The codex-agent sync updates only the marked provider block in the shared base `config.toml`, writes shared-account cards
 wholesale into the shared home (`~/.codex/<agent-id>.config.toml`), installs the shim scripts and routes, and regenerates
-the untracked `model-catalogs/`. None of these scripts push, publish, create PRs, or modify remote
+the untracked `model-catalogs/`. It also updates the optional Business cards and defaults. None of these scripts push, publish, create PRs, or modify remote
 repositories.
 
 ## Notes

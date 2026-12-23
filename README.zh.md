@@ -276,7 +276,7 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 - URL 读取、连接 helper/runner 和独立的手动旧版恢复工具需要 `python3` 3.11 或更新版本；`agent-endpoint.py` 应与其它 runner 一起在 `PATH` 中。
 - `~/.local/bin` 已在 `PATH` 中，可以直接调用子 Agent runner。
 - 私有连接 JSON 中选定云端 runtime 的 `api_key` 已填入非空值。
-- 每个 Codex profile 的模型卡已部署为可读的 `~/.codex/<agent-id>.config.toml`（`business` 例外：`~/.codex-agent/business/config.toml`）。
+- 每个 Codex profile 的模型卡已部署为可读的 `~/.codex/<agent-id>.config.toml`（Business 三档位于 `~/.codex-agent/business/<agent-id>.config.toml`）。
 - 使用 `magnitude` 前，完成[Magnitude 设置](#magnitude-设置)。
 
 凭据只保存在私有连接 JSON 中，不入仓库。
@@ -304,8 +304,8 @@ source ~/.zshrc
 | Runtime | 启动器前缀 | 命令 |
 | --- | --- | --- |
 | Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`magnitude`、`hy`、`minimax` | `<prefix>_claude [args...]` |
-| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`minimax`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business` | `<prefix>_codex [args...]` |
-| Codex app | 与 Codex CLI 相同 | `<prefix>_codex_app [workspace]` |
+| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`kimi`、`glm`、`glm-flash`、`hy`、`minimax`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business`、`business-x`、`business-max` | `<prefix>_codex [args...]` |
+| Codex app | 所有 Codex CLI 前缀 | `<prefix>_codex_app [workspace]` 或 `<prefix>_codex app [workspace]` |
 | Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<prefix>_agy [args...]` |
 
 两个 runner 均使用 `--provider magnitude`，Codex profile 和私有连接键均为 `magnitude`。
@@ -326,7 +326,7 @@ Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登�
 ```
 
 app 启动命令会使用所选 profile 和可选 workspace 打开一个新的 Codex app 实例。桌面 app 只读 `$CODEX_HOME/config.toml`
-全文（没有 `-p` 叠加），所以每个受管 app 实例在自己的 user-data 目录里拿一份**合成 home**（共享 base ＋ 所选模型卡，
+全文（没有 `-p` 叠加），所以共享账号的每个 app 实例在自己的 user-data 目录里拿一份**合成 home**（共享 base ＋ 所选模型卡，
 `compose-codex-app-config.py` 每次启动幂等合成）——启动即所选模型；各 app home 的会话记录彼此隔离。
 CLI 会话若要选择另一模型，请在共享 home 中显式指定目标 profile（
 `gpt-6-sol_codex resume <session-id>` 或 `codex resume -p gpt-6-sol <session-id>`）。兼容性由 Codex 判断：
@@ -338,7 +338,10 @@ gpt-6-astra_codex --title
 gpt-6-astra-x_codex --title
 gpt-6-astra-x_codex app /path/to/workspace
 gpt-6-astra-x_codex_app /path/to/workspace
+business-x_codex resume <session-id>
 business_codex_app /path/to/workspace
+business-x_codex app /path/to/workspace
+business-max_codex_app /path/to/workspace
 ```
 
 `tmux-agents` 会发现这些 pane title，但不会分配角色。请在当前用户 prompt 中写清期望分工。
@@ -504,14 +507,14 @@ runner 的 `AGENT_RUN_ERROR_FD` 指向仅报告 exec 前错误的内部 pipe；e
 
 ## Codex Agent 配置（xx_codex）
 
-所有受管 profile 共享一个 Codex home（`~/.codex`，Codex 默认 home，**必须是真目录**——桌面 app 沙箱拒绝路径中的 symlink 成分）：base `config.toml` 承载政策与
+除 Business 三档外，受管 profile 共享一个 Codex home（`~/.codex`，Codex 默认 home，**必须是真目录**——桌面 app 沙箱拒绝路径中的 symlink 成分）：base `config.toml` 承载政策与
 机器本地运行时状态，每个 profile 是一张模型卡 `~/.codex/<agent-id>.config.toml`，launcher 用
 `codex -p <agent-id>` 叠加加载——启动选卡即选择模型，会话池共享。通过目标模型请求 Codex 恢复会话时，用对应的
 launcher（如 `gpt-6-sol_codex resume <session-id>`），或显式传入 profile（如
 `codex resume -p gpt-6-sol <session-id>`）。单独执行 `codex resume <session-id>` 可能恢复会话上次选中的模型，
 不能保证使用 base config 的默认模型。十一个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、
 `mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`、`magnitude`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
-`codex-agent/profiles/` 下维护；`business` 保留独立的 CODEX_HOME（`~/.codex-agent/business`，另一账号）。
+`codex-agent/profiles/` 下维护；Business 三档的 CLI 和 runner 共用独立的 CODEX_HOME（`~/.codex-agent/business`，另一账号）。
 共享 base 配置仍归本机管理，只有带标记的 provider 注册块由本仓库管理。
 
 launcher 把原生 `resume` 及其参数交给 Codex，包括会话名称、选择器选项、`--help`、`--last` 和 prompt。
@@ -530,8 +533,24 @@ launcher 将流程交给 Codex，不改写会话元数据，也不自动选择�
 Astra 和 Sol 均提供三档 provider：默认名称使用 high，`-x` 使用 xhigh，`-max` 使用 max。
 Astra 三档上游均为 `gpt-6.3-astra`，Sol 三档上游均为 `gpt-6.1-sol`；Luna 保持 max。
 这些订阅制 provider 使用账号登录，不需要 API key 或 shim。
-`sync-codex-agent.sh` 将 Sol 默认卡的模型和推理等级（GPT-6.1 Sol / high）同步到 `business` 的独立
-CODEX_HOME，只更新这两个顶层键，保留账号及其他本机设置。`gpt_codex` 仍选择 `gpt-6-sol`，
+
+**Business** 通过独立账号使用 `gpt-6.3-astra`。先准备独立的 `~/.codex-agent/business/config.toml`，
+再运行 `./scripts/sync-codex-agent.sh`。脚本在该目录生成 Astra 三档模型卡，只将基础配置的模型和推理等级
+更新为 Astra / high。缺少基础配置时跳过 Business 同步。首次没有 `auth.json` 时，运行 `business_codex login`
+登录 Business 账号。常规启动、runner 和 sandbox 都要求 Business 登录文件，缺失时不会回落到个人账号。
+
+CLI 和 runner 每次调用（包括 resume）单独选卡。例如 `codex-agent-run --provider business-max --prompt-file task.md`
+使用 max，保留默认档。runner 别名 `biz` 对应 `business`（high），preflight 使用正式名称。
+
+三档均支持上面的两种 App 命令。high 沿用原 Business home 和历史记录，基础配置中的模型或推理等级与 high 卡
+不一致时会停止并提示重新同步。`business-x` 和 `business-max` 由 `compose-codex-app-config.py` 仅使用
+Business 的基础配置和对应模型卡合成，各自在 `~/.codex-agent/app-data/<provider>/home/` 保存配置和会话。
+
+新档的 App home 缺少 `auth.json` 时，启动器从 Business home 创建权限为 `0600` 的独立副本。
+遇到不安全的链接或复制失败时停止启动。此后各档 App 独立维护副本，CLI 刷新、更换或删除登录均不会更新或删除已有副本。
+如需重新复制，先退出对应 App，确认 Business 登录有效，仅移除该档的 `home/auth.json`，再重新启动。
+
+`gpt_codex` 仍选择 `gpt-6-sol`，
 runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 
 `gpt-6-astra-x` 替代 `gpt-6-astra-xhigh`，旧名称不再是受支持的 runner provider 或受管 launcher。
@@ -560,12 +579,15 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `gpt-6-sol-x` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
 | `gpt-6-sol-max` | `gpt-6.1-sol` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
 | `gpt-6-luna` | `gpt-6-luna` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，max 推理 |
+| `business` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | high 推理，App 默认档 |
+| `business-x` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | xhigh 推理，CLI、runner 和 App |
+| `business-max` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | max 推理，CLI、runner 和 App |
 
 十条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`qwen`、`hy`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`magnitude` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
 
 兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 同时启用两者，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。Kimi 请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
 
-云端凭据来自私有连接 JSON，由 shim 添加；`magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，`business` 保留 `~/.codex-agent/business/` 下的独立登录。
+云端凭据来自私有连接 JSON，由 shim 添加；`magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，Business 使用 `~/.codex-agent/business/` 下的独立登录，xhigh 和 max 的 App 各自维护登录副本。
 
 安装或更新：
 
@@ -995,9 +1017,9 @@ skill 同步脚本会先 validate，再把每个 skill 复制到已存在的本�
 启动函数安装到 `~/.config/zsh/agent-tools.zsh`，并以 `755` 权限把 runner 安装到 `~/.local/bin`。`sync-agent-tools.sh` 和 `sync-codex-agent.sh` 分别将 `scripts/magnitude_discovery.py` 以 `644` 权限作为不可执行模块安装到
 `~/.local/bin` 和 `~/.codex-agent/bin`，与各自的 `agent-endpoint.py` 放在一起。该模块存在时，两个备份脚本都会将其纳入备份。
 若恢复的旧归档缺少该模块，请在使用 Magnitude 前重新运行这两个同步脚本。codex-agent
-同步脚本只更新共享 base `config.toml` 中带标记的 provider 块，把模型卡整文件写入共享 home
+同步脚本只更新共享 base `config.toml` 中带标记的 provider 块，把共享账号的模型卡整文件写入共享 home
 （`~/.codex/<agent-id>.config.toml`），安装 shim 脚本与路由表，并重新生成不入仓库的 `model-catalogs/`。
-这些脚本都不会 push、
+若有 Business 配置，还会更新其模型卡和默认档。这些脚本都不会 push、
 publish、create PR，也不会修改远程仓库。
 
 ## 说明

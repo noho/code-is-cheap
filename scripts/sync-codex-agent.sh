@@ -18,7 +18,7 @@ set -euo pipefail
 # [model_providers.*] 注册表；其它本机设置保持原样。
 #
 # `business` 使用独立的 CODEX_HOME（~/.codex-agent/business，另一账号）。
-# 只同步其 model / model_reasoning_effort；其它本机设置与账号不在管理范围。
+# 同步三档模型卡及基础配置的 model / model_reasoning_effort，保留其它设置和账号。
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_root="${CODEX_AGENT_TARGET:-$HOME/.codex-agent}"
@@ -199,7 +199,7 @@ business_config="$target_root/business/config.toml"
 if [[ -e "$business_config" || -L "$business_config" ]]; then
   python3 "$repo_root/scripts/sync-codex-model-defaults.py" \
     --config "$business_config" \
-    --card "$repo_root/codex-agent/profiles/gpt-6-sol/config.toml"
+    --profiles "$repo_root/codex-agent/profiles"
 else
   echo "note: business config not found; skipped model defaults: $business_config"
 fi

@@ -23,7 +23,8 @@ GPT_PROFILES = (
     ("gpt-6-sol-max", "gpt-6.1-sol", "max"),
 )
 SCRIPT = ROOT / "scripts/sync-codex-model-defaults.py"
-CARD = ROOT / "codex-agent/profiles/gpt-6-sol/config.toml"
+PROFILES = ROOT / "codex-agent/profiles"
+CARD = PROFILES / "gpt-6-astra/config.toml"
 SPEC = importlib.util.spec_from_file_location("sync_codex_model_defaults", SCRIPT)
 assert SPEC and SPEC.loader
 module = importlib.util.module_from_spec(SPEC)
@@ -52,7 +53,7 @@ class BusinessModelDefaultsTests(unittest.TestCase):
             config.chmod(0o600)
             self.assertTrue(module.sync(config, CARD))
             updated = tomllib.loads(config.read_text())
-            self.assertEqual(updated["model"], "gpt-6.1-sol")
+            self.assertEqual(updated["model"], "gpt-6.3-astra")
             self.assertEqual(updated["model_reasoning_effort"], "high")
             self.assertEqual({k: v for k, v in updated.items() if k not in module.KEYS},
                              {k: v for k, v in tomllib.loads(original).items() if k not in module.KEYS})
@@ -63,9 +64,33 @@ class BusinessModelDefaultsTests(unittest.TestCase):
 
     def test_inserts_missing_defaults_before_tables(self) -> None:
         result = module.compose('[projects."/work"]\ntrust_level = "trusted"\n', CARD.read_text())
-        self.assertEqual(tomllib.loads(result)["model"], "gpt-6.1-sol")
+        self.assertEqual(tomllib.loads(result)["model"], "gpt-6.3-astra")
         self.assertEqual(tomllib.loads(result)["model_reasoning_effort"], "high")
         self.assertIn('[projects."/work"]\ntrust_level = "trusted"\n', result)
+
+    def test_business_cards_and_defaults_fail_closed(self) -> None:
+        for profile in ("gpt-6-sol", "gpt-6-astra-max"):
+            with self.assertRaises(ValueError):
+                module.compose("", (PROFILES / profile / "config.toml").read_text())
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            config = home / "config.toml"
+            config.write_text('notify=["keep"]')
+            linked = home / "business-max.config.toml"
+            linked.symlink_to(config)
+            with self.assertRaises(ValueError):
+                module.sync_business(config, PROFILES)
+            self.assertEqual(config.read_text(), 'notify=["keep"]')
+            self.assertFalse((home / "business.config.toml").exists())
+            linked.unlink()
+            linked.write_text('notify=["keep"]')
+            with self.assertRaisesRegex(ValueError, "unrelated settings"):
+                module.sync_business(config, PROFILES)
+            self.assertEqual(linked.read_text(), 'notify=["keep"]')
+            linked.unlink()
+            self.assertTrue(module.sync_business(config, PROFILES))
+            self.assertFalse(module.sync_business(config, PROFILES))
+            self.assertEqual(tomllib.loads(config.read_text())["notify"], ["keep"])
 
     def test_invalid_config_and_symlink_do_not_replace_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

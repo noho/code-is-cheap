@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PREFLIGHT = ROOT / "scripts/sub-agent-preflight"
 BODY = "Goal\nInspect the CANARY concept and token validation.\nNon-goals\nNo dispatch.\nStop condition\nFinish setup.\n"
-CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business".replace(" ", "\n") + "\n"
+CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max".replace(" ", "\n") + "\n"
 CLAUDE_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax".replace(" ", "\n") + "\n"
 
 
@@ -86,17 +86,26 @@ class PreflightTests(unittest.TestCase):
             shutil.copyfile(ROOT / f"codex-agent/profiles/{profile}/config.toml", home / f"{profile}.config.toml")
         catalog = subprocess.run([str(runner), "--list-providers"], env=self.env, capture_output=True, text=True, check=True)
         self.assertNotIn("gpt-6-astra-xhigh", catalog.stdout.splitlines())
+        business = Path(self.env["HOME"]) / ".codex-agent/business"
+        business.mkdir(parents=True)
+        (business / "config.toml").write_text("")
+        (business / "auth.json").write_text("synthetic business")
+        for profile in ("business", "business-x", "business-max"):
+            profiles.append(profile)
+            for folder in (business, home):
+                (folder / f"{profile}.config.toml").write_text("")
         for profile in profiles:
+            selected_home = business if profile.startswith("business") else home
             with self.subTest(profile=profile):
                 self.assertEqual(catalog.stdout.splitlines().count(profile), 1)
                 result, report = self.preflight("--task", BODY, provider=profile)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(report["provider"], profile)
                 self.assertEqual(report["launcher"], f"{profile}_codex")
-                self.assertEqual(report["profile_home"], str(home))
+                self.assertEqual(report["profile_home"], str(selected_home))
                 command = shlex.split(report["command"])
                 self.assertEqual(command[command.index("--provider") + 1], profile)
-                (home / f"{profile}.config.toml").unlink()
+                (selected_home / f"{profile}.config.toml").unlink()
                 result, report = self.preflight("--task", BODY, provider=profile)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(report["command"], "")
