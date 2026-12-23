@@ -12,8 +12,8 @@ description: "通过 claude-agent-run、codex-agent-run 或 agy-agent-run 启动
 
 | Runtime | Runner | Providers |
 | --- | --- | --- |
-| Claude Code | `claude-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax` |
-| Codex | `codex-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max` |
+| Claude Code | `claude-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash magnitude hy hy-flash minimax minimax-flash` |
+| Codex | `codex-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max` |
 | Antigravity (`agy`) | `agy-agent-run` | `neon neon-x carbon hydrogen hydrogen-x` |
 
 `--provider magnitude` 连接已手动启动的 Magnitude 服务。服务可以在本机或局域网另一台机器上运行。两个 runner 分别使用 `magnitude.claude` 和 `magnitude.codex` 的地址，均不会启动或停止服务。

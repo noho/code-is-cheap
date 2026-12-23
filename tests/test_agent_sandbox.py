@@ -1845,10 +1845,13 @@ class FullAccessTests(unittest.TestCase):
                         self.assertEqual('--dangerously-bypass-approvals-and-sandbox' in args,full)
                     else:
                         settings = json.loads(args[args.index('--settings')+1])
+                        self.assertEqual(settings['env']['CLAUDE_CODE_AUTO_MODE_MODEL'], 'mimo-v2.6-flash[1m]')
+                        self.assertEqual(settings['env']['ANTHROPIC_MODEL'], 'mimo-v2.6-pro[1m]')
                         self.assertEqual('--permission-mode' in args,full)
                         if full:
                             self.assertEqual(args[args.index('--permission-mode')+1],'bypassPermissions')
                             self.assertEqual(settings['sandbox'],{'enabled':False})
+                            self.assertIs(settings['skipDangerousModePermissionPrompt'], True)
                         else: self.assertNotIn('sandbox',settings)
                 conflict = [str(ROOT/f'scripts/{runtime}-agent-run'),'--provider',provider,'--cwd',str(p),'--prompt','test','--full-access']
                 conflict += ['--sandbox','read-only'] if runtime == 'codex' else ['--permission-mode','auto']

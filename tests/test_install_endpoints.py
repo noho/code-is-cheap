@@ -144,6 +144,75 @@ class EndpointTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.connection("minimax", "codex", require_key=True)
 
+    def test_flash_factory_connections_and_model_upgrades_are_installed_without_keys(self):
+        module = shim.endpoint_module()
+        expected = {
+            "minimax-flash": {
+                "codex": ("https://api.minimax.cn/v1", "MiniMax-M3.1-Flash"),
+                "claude": ("https://api.minimax.cn/anthropic", "MiniMax-M3.1-Flash[1m]"),
+            },
+            "qwen-flash": {
+                "codex": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-flash"),
+                "claude": ("https://dashscope.aliyuncs.com/apps/anthropic", "qwen3.8-flash[1m]"),
+            },
+            "hy-flash": {
+                "codex": ("https://tokenhub.tencentmaas.com/v1", "hy4-flash"),
+                "claude": ("https://tokenhub.tencentmaas.com", "hy4-flash"),
+            },
+        }
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"HOME": temp}):
+            for provider, runtimes in expected.items():
+                for runtime, (base_url, model) in runtimes.items():
+                    with self.subTest(provider=provider, runtime=runtime):
+                        self.assertEqual(
+                            module.connection(provider, runtime),
+                            {"base_url": base_url, "upstream_model": model, "api_key": ""},
+                        )
+                        with self.assertRaises(ValueError):
+                            module.connection(provider, runtime, require_key=True)
+            for parent, sibling in (
+                ("minimax", "minimax-flash"), ("qwen", "qwen-flash"), ("hy", "hy-flash"),
+            ):
+                for runtime in ("codex", "claude"):
+                    with self.subTest(parent=parent, sibling=sibling, runtime=runtime):
+                        self.assertEqual(module.endpoint(parent, runtime), module.endpoint(sibling, runtime))
+            for runtime in ("codex", "claude"):
+                self.assertEqual(module.connection("glm", runtime)["upstream_model"], "glm-5.4")
+            self.assertEqual(module.connection("qwen", "codex")["upstream_model"], "qwen4-max")
+            self.assertEqual(module.connection("qwen", "claude")["upstream_model"], "qwen4-max[1m]")
+            self.assertEqual(module.connection("glm-flash", "codex")["upstream_model"], "glm-5.3-flash")
+
+    def test_legacy_private_defaults_shadow_factory_model_upgrades_until_removed(self):
+        module = shim.endpoint_module()
+        models = (
+            ("glm", "codex", "glm-5.3", "glm-5.4"),
+            ("glm", "claude", "glm-5.3", "glm-5.4"),
+            ("qwen", "codex", "qwen3.8-max", "qwen4-max"),
+            ("qwen", "claude", "qwen3.8-max[1m]", "qwen4-max[1m]"),
+        )
+        legacy = copy.deepcopy(FACTORY)
+        for provider, runtime, old_model, _ in models:
+            legacy["default"][provider][runtime]["upstream_model"] = old_model
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"HOME": temp}):
+            path = private_doc(temp, legacy)
+            active = module.load_endpoints()
+            for provider, runtime, old_model, _ in models:
+                with self.subTest(provider=provider, runtime=runtime, source="private"):
+                    self.assertEqual(
+                        module.connection(provider, runtime, active)["upstream_model"],
+                        old_model,
+                    )
+            del legacy["default"]["glm"]
+            del legacy["default"]["qwen"]
+            path.write_text(json.dumps(legacy))
+            inherited = module.load_endpoints()
+            for provider, runtime, _, factory_model in models:
+                with self.subTest(provider=provider, runtime=runtime, source="factory"):
+                    self.assertEqual(
+                        module.connection(provider, runtime, inherited)["upstream_model"],
+                        factory_model,
+                    )
+
     def test_whole_runtime_override_revert_and_single_snapshot(self):
         with (
             tempfile.TemporaryDirectory() as temp,
@@ -628,6 +697,160 @@ class EndpointTests(unittest.TestCase):
                 (Path(temp) / ".config/zsh/agent-tools.local.zsh").exists()
             )
 
+    def check_claude_launch(self, provider, doc, expected_classifier):
+        module = shim.endpoint_module()
+        inherited = {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "stale-classifier",
+            "ANTHROPIC_AUTH_TOKEN": "stale-token",
+            "ANTHROPIC_API_KEY": "stale-key",
+        }
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.dict(os.environ, inherited | {"HOME": temp}, clear=True),
+            patch.object(module, "load_endpoints", wraps=module.load_endpoints) as load,
+            patch.object(module, "exec_native") as execute,
+        ):
+            private_doc(temp, doc)
+            module.launch_claude(provider, ["ping"], "786432", "1048576", "60000")
+            load.assert_called_once_with()
+            execute.assert_called_once()
+            argv, env = execute.call_args.args
+            self.assertEqual(env, {"HOME": temp, "ANTHROPIC_AUTH_TOKEN": "selected-key"})
+        self.assertEqual(argv[:2], ["claude", "--settings"])
+        self.assertEqual(argv[3:], ["ping"])
+        self.assertNotIn("selected-key", argv[2])
+        self.assertNotIn("sibling-key", argv[2])
+        settings = json.loads(argv[2])["env"]
+        selected = doc["override"][provider]["claude"]
+        self.assertEqual(settings["ANTHROPIC_BASE_URL"], selected["base_url"])
+        self.assertEqual(settings["CLAUDE_CODE_AUTO_MODE_MODEL"], expected_classifier)
+        for name in (
+            "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+        ):
+            self.assertEqual(settings[name], selected["upstream_model"], name)
+        for name in (
+            "CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "CLAUDE_CODE_ENABLE_TODO_TOOLS",
+            "CLAUDE_CODE_DISABLE_AUTO_TITLE", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+            "CLAUDE_CODE_DISABLE_SESSIONMETADATA", "CLAUDE_CODE_DISABLE_QUOTA_CHECK",
+            "DISABLE_NON_ESSENTIAL_MODEL_CALLS",
+        ):
+            self.assertEqual(settings[name], "1", name)
+        self.assertEqual(settings["CLAUDE_CODE_EFFORT_LEVEL"], "max")
+        self.assertEqual(settings["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "786432")
+        self.assertEqual(settings["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1048576")
+        self.assertEqual(settings["API_TIMEOUT_MS"], "60000")
+
+    def test_claude_auto_mode_cloud_models(self):
+        classifiers = {
+            "ds-flash": "deepseek-flash[1m]",
+            "glm": "glm-5.3-flash",
+            "glm-flash": "glm-5.3-flash",
+            "hy": "hy4-flash",
+            "hy-flash": "hy4-flash",
+            "kimi": "kimi-k3[1m]",
+            "minimax": "MiniMax-M3.1-Flash[1m]",
+            "minimax-flash": "MiniMax-M3.1-Flash[1m]",
+            "mimo": "mimo-v2.6-flash[1m]",
+            "mimo-fast": "mimo-v2.6-pro-ultraspeed[1m]",
+            "mimo-flash": "mimo-v2.6-flash[1m]",
+            "qwen": "qwen3.8-flash[1m]",
+            "qwen-flash": "qwen3.8-flash[1m]",
+        }
+        self.assertEqual(set(classifiers), set(FACTORY["default"]) - {"magnitude"})
+        for provider, classifier in classifiers.items():
+            with self.subTest(provider=provider):
+                selected = FACTORY["default"][provider]["claude"] | {"api_key": "selected-key"}
+                doc = {"default": {}, "override": {provider: {"claude": selected}}}
+                self.check_claude_launch(provider, doc, classifier)
+
+    def test_claude_auto_mode_uses_flash_model_only_on_exact_url_match(self):
+        url = "https://gateway.example/anthropic"
+        mapped = (
+            ("mimo", "mimo-flash"),
+            ("glm", "glm-flash"),
+            ("qwen", "qwen-flash"),
+            ("hy", "hy-flash"),
+            ("minimax", "minimax-flash"),
+        )
+        unmapped = (
+            ("mimo-fast", "mimo-flash"),
+            ("qwen-flash", "qwen"),
+            ("hy-flash", "hy"),
+        )
+        mapped_providers = dict(mapped)
+        for provider, sibling in mapped + unmapped:
+            for sibling_url in (url, url + "/", "https://other.example/anthropic"):
+                with self.subTest(provider=provider, sibling_url=sibling_url):
+                    selected = conn(url, "custom/main", "selected-key")
+                    candidate = conn(sibling_url, "custom/flash[1m]", "sibling-key")
+                    doc = {"default": {}, "override": {
+                        provider: {"claude": selected}, sibling: {"claude": candidate},
+                    }}
+                    expected = candidate if provider in mapped_providers and sibling_url == url else selected
+                    self.check_claude_launch(provider, doc, expected["upstream_model"])
+
+    def test_claude_auto_mode_reads_keyless_sibling_without_using_sibling_credentials(self):
+        url = "https://gateway.example/anthropic"
+        for provider, sibling in (
+            ("mimo", "mimo-flash"),
+            ("glm", "glm-flash"),
+            ("qwen", "qwen-flash"),
+            ("hy", "hy-flash"),
+            ("minimax", "minimax-flash"),
+        ):
+            with self.subTest(provider=provider):
+                doc = {
+                    "default": {sibling: {"claude": conn(url, f"{sibling}-classifier", "")}},
+                    "override": {provider: {"claude": conn(url, "selected-model", "selected-key")}},
+                }
+                self.check_claude_launch(provider, doc, f"{sibling}-classifier")
+
+    def test_claude_auto_mode_missing_sibling_falls_back_to_selected_model(self):
+        module = shim.endpoint_module()
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.dict(os.environ, {"HOME": temp}, clear=True),
+            patch.object(module, "exec_native") as execute,
+        ):
+            for provider in ("mimo", "glm", "qwen", "hy", "minimax"):
+                with self.subTest(provider=provider):
+                    selected = conn(
+                        "https://gateway.example/anthropic", f"selected-{provider}", "selected-key"
+                    )
+                    snapshot = {provider: {"claude": selected}}
+                    with patch.object(module, "load_endpoints", return_value=snapshot):
+                        module.launch_claude(provider, ["ping"], "786432", "", "")
+                    argv, env = execute.call_args.args
+                    settings = json.loads(argv[2])["env"]
+                    self.assertEqual(settings["ANTHROPIC_MODEL"], f"selected-{provider}")
+                    self.assertEqual(
+                        settings["CLAUDE_CODE_AUTO_MODE_MODEL"], f"selected-{provider}"
+                    )
+                    self.assertEqual(env, {"HOME": temp, "ANTHROPIC_AUTH_TOKEN": "selected-key"})
+
+    def test_claude_auto_mode_preserves_key_validation(self):
+        module = shim.endpoint_module()
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            patch.dict(os.environ, {"HOME": temp}),
+            patch.object(module, "exec_native") as execute,
+        ):
+            for missing in ("mimo", "mimo-flash"):
+                with self.subTest(missing=missing):
+                    doc = {
+                        "default": {"mimo": {"claude": conn(key="selected-key")}},
+                        "override": {"mimo-flash": {"claude": conn(key="sibling-key")}},
+                    }
+                    section = "default" if missing == "mimo" else "override"
+                    doc[section][missing]["claude"]["api_key"] = ""
+                    private_doc(temp, doc)
+                    with self.assertRaises(ValueError):
+                        module.launch_claude("mimo", [], "786432", "", "")
+            execute.assert_not_called()
+
     def test_claude_gets_one_connection_no_key_in_argv_and_clean_inherited_environment(
         self,
     ):
@@ -698,6 +921,7 @@ class EndpointTests(unittest.TestCase):
             self.assertNotIn("SELECTED_FAKE_KEY", json.dumps(captured["argv"]))
             settings = json.loads(captured["argv"][1])["env"]
             self.assertEqual(settings["ANTHROPIC_MODEL"], "gateway/deepseek")
+            self.assertEqual(settings["CLAUDE_CODE_AUTO_MODE_MODEL"], "gateway/deepseek")
             self.assertEqual(settings["ANTHROPIC_BASE_URL"], "https://gateway.example")
             self.assertEqual(settings["CLAUDE_CODE_SUBAGENT_MODEL"], "gateway/deepseek")
             self.assertEqual(captured["argv"][-2:], ["-p", "ping"])
@@ -1896,6 +2120,43 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
         self.assertTrue(self.marker.exists(),done.stderr)
         self.assertEqual(done.returncode,0,done.stderr)
         self.assertEqual(json.loads(done.stdout)['runtime_exit_code'],0)
+
+    def test_flash_runner_providers_dispatch_to_canonical_launchers(self):
+        providers = ("qwen-flash", "hy-flash", "minimax-flash")
+        tools = self.home / "flash-launchers.zsh"
+        lines = ["_agent_tools_runner_contract() { print -r -- pre-exec-error-v1; }"]
+        lines += [
+            f'{provider}_claude() {{ print -r -- "launcher={provider}_claude"; }}'
+            for provider in providers
+        ]
+        lines += [
+            f'{provider}_codex() {{ cat >/dev/null; print -r -- "launcher={provider}_codex"; }}'
+            for provider in providers
+        ]
+        tools.write_text("\n".join(lines) + "\n")
+        env = self.env | {"AGENT_TOOLS_FILE": str(tools)}
+        for provider in providers:
+            with self.subTest(runtime="claude", provider=provider):
+                done = subprocess.run(
+                    [
+                        str(ROOT / "scripts/claude-agent-run"), "--provider", provider,
+                        "--cwd", str(self.home), "--prompt", "fake only", "--detail",
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(done.stdout.strip(), f"launcher={provider}_claude")
+            with self.subTest(runtime="codex", provider=provider):
+                done = subprocess.run(
+                    [
+                        str(ROOT / "scripts/codex-agent-run"), "--provider", provider,
+                        "--cwd", str(self.home), "--prompt", "fake only",
+                        "--skip-git-repo-check", "--detail",
+                    ],
+                    env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(done.stdout.strip(), f"launcher={provider}_codex")
 
     def test_same_numeric_setup_returns_are_not_native_and_exec_failure_has_cause(self):
         for runtime in ('codex','claude'):

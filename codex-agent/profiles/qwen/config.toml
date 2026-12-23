@@ -2,7 +2,7 @@
 # (~/.codex/config.toml), which owns policy and machine-local
 # runtime state. Only model deltas live here.
 
-model = "qwen3.8-max"
+model = "qwen4-max"
 model_provider = "qwen"
 model_reasoning_effort = "max"
 model_context_window = 983616

@@ -2,7 +2,7 @@
 # (~/.codex/config.toml), which owns policy and machine-local
 # runtime state. Only model deltas live here.
 
-model = "glm-5.3"
+model = "glm-5.4"
 model_provider = "glm"
 model_reasoning_effort = "max"
 model_context_window = 1048576

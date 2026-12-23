@@ -53,6 +53,13 @@ def validate_url(url):
 
 
 MAGNITUDE_PATHS = {"codex": "/inference/v1", "claude": "/inference/anthropic"}
+AUTO_MODE_FLASH_SIBLINGS = {
+    "mimo": "mimo-flash",
+    "glm": "glm-flash",
+    "qwen": "qwen-flash",
+    "hy": "hy-flash",
+    "minimax": "minimax-flash",
+}
 
 
 class MagnitudeConfigError(ValueError):
@@ -265,15 +272,23 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
                 break
             if arg == "--restricted" or arg.split("=", 1)[0] in {"--settings", "--permission-mode"}:
                 raise FullAccessConflict("--full-access conflicts with custom settings/permission mode/restricted mode")
-    value = connection(provider, "claude", require_key=True)
+    snapshot = load_endpoints()
+    value = connection(provider, "claude", snapshot, require_key=True)
     selected = magnitude_settings(value, "claude") if provider == "magnitude" else None
     model = selected["model"] if selected else value["upstream_model"]
+    auto_mode_model = model
+    sibling_id = AUTO_MODE_FLASH_SIBLINGS.get(provider)
+    if sibling_id:
+        flash = snapshot.get(sibling_id, {}).get("claude")
+        if flash and flash["base_url"] == value["base_url"]:
+            auto_mode_model = flash["upstream_model"]
     if selected:
         max_context = str(selected["context"])
         compact_window = str(selected["compact"])
     settings = {
         "ANTHROPIC_BASE_URL": value["base_url"],
         "ANTHROPIC_MODEL": model,
+        "CLAUDE_CODE_AUTO_MODE_MODEL": auto_mode_model,
         **{
             name: model
             for name in [
@@ -321,7 +336,9 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
         name: content
         for name, content in os.environ.items()
         if not any(part in name.upper() for part in credential_parts)
-        and name.upper() not in {"ANTHROPIC_CUSTOM_HEADERS", "SSH_AUTH_SOCK"}
+        and name.upper() not in {
+            "ANTHROPIC_CUSTOM_HEADERS", "SSH_AUTH_SOCK", "CLAUDE_CODE_AUTO_MODE_MODEL"
+        }
     }
     if selected:
         for name in settings:

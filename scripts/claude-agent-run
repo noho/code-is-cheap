@@ -15,12 +15,12 @@ readonly DEFAULT_AGENT_TOOLS_FILE="$HOME/.config/zsh/agent-tools.zsh"
 usage() {
   cat <<'EOF'
 Usage:
-  claude-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|kimi|glm|glm-flash|magnitude|hy|minimax> [options] --prompt <text>
+  claude-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|qwen-flash|kimi|glm|glm-flash|magnitude|hy|hy-flash|minimax|minimax-flash> [options] --prompt <text>
   claude-agent-run --provider <provider> [options] --prompt-file <path>
   printf '%s' '<prompt>' | claude-agent-run --provider <provider> [options]
 
 Required:
-  --provider <name>          Model provider: ds-flash, mimo, mimo-fast, mimo-flash, qwen, kimi, glm, glm-flash, magnitude, hy, or minimax.
+  --provider <name>          Model provider: ds-flash, mimo, mimo-fast, mimo-flash, qwen, qwen-flash, kimi, glm, glm-flash, magnitude, hy, hy-flash, minimax, or minimax-flash.
 
 Prompt input (choose one):
   --prompt <text>            Prompt text.
@@ -239,7 +239,7 @@ while (( $# > 0 )); do
       shift
       ;;
     --list-providers)
-      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax
+      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash magnitude hy hy-flash minimax minimax-flash
       exit 0
       ;;
     -h|--help)
@@ -283,6 +283,10 @@ case "$provider" in
   qwen)
     runner="qwen_claude"
     ;;
+  qwen-flash)
+    provider="qwen-flash"
+    runner="qwen-flash_claude"
+    ;;
   kimi)
     runner="kimi_claude"
     ;;
@@ -300,8 +304,16 @@ case "$provider" in
     provider="hy"
     runner="hy_claude"
     ;;
+  hy-flash)
+    provider="hy-flash"
+    runner="hy-flash_claude"
+    ;;
   minimax)
     runner="minimax_claude"
+    ;;
+  minimax-flash)
+    provider="minimax-flash"
+    runner="minimax-flash_claude"
     ;;
   *)
     die "unsupported provider: $provider"

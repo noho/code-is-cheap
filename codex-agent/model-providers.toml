@@ -69,3 +69,21 @@ name = "MiniMax"
 base_url = "http://127.0.0.1:8797/v1"
 wire_api = "responses"
 requires_openai_auth = false
+
+[model_providers.minimax_flash]
+name = "MiniMax Flash"
+base_url = "http://127.0.0.1:8798/v1"
+wire_api = "responses"
+requires_openai_auth = false
+
+[model_providers.qwen_flash]
+name = "Qwen Flash"
+base_url = "http://127.0.0.1:8799/compatible-mode/v1"
+wire_api = "responses"
+requires_openai_auth = false
+
+[model_providers.hy_flash]
+name = "Hy Flash"
+base_url = "http://127.0.0.1:8800/v1"
+wire_api = "responses"
+requires_openai_auth = false
