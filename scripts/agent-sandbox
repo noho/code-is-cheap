@@ -295,15 +295,20 @@ def codex_documents(provider, denies):
     source = codex_source(provider)
     base = source / "config.toml"
     card = source / f"{provider}.config.toml"
-    if provider in BUSINESS_PROVIDERS:
-        auth = source / "auth.json"
-        if any(p.is_symlink() for p in (source, base, card, auth)):
-            raise ValueError(f"business requires independent files in {source}")
-        require_readable(auth, denies)
-        if auth.stat().st_nlink > 1:
-            raise ValueError(f"business requires independent auth: {auth}")
-    for path in {base, card}:
+    business = provider in BUSINESS_PROVIDERS
+    paths = [base, card]
+    if business:
+        personal = Path.home() / ".codex"
+        if (source.parent.is_symlink() or source.is_symlink() or not source.is_dir()
+                or (personal.exists() and source.samefile(personal))):
+            raise ValueError(f"business requires an independent home: {source}")
+        paths.append(source / "auth.json")
+    for path in paths:
+        if business and path.is_symlink():
+            raise ValueError(f"business requires an independent file: {path}")
         require_readable(path, denies)
+        if business and (path.stat().st_nlink != 1 or not os.access(path, os.R_OK)):
+            raise ValueError(f"business requires an independent readable file: {path}")
     base_doc, card_doc = (tomllib.loads(p.read_text()) for p in (base, card))
     return source, {**base_doc, **card_doc}
 

@@ -587,7 +587,7 @@ The runner alias `biz` selects `business` (high). Preflight uses canonical names
 All three tiers support both app commands above. The high app keeps the original Business home and
 history. If its base model or effort differs from the high card, the launcher stops and requests a sync.
 For `business-x` and `business-max`, `compose-codex-app-config.py` uses only the Business base and
-matching card. Each tier keeps its own configuration and history in
+matching card. These two tiers each keep their own configuration and history in
 `~/.codex-agent/app-data/<provider>/home/`.
 
 When a tier has no `auth.json`, the launcher creates a private copy (mode `0600`) from the Business

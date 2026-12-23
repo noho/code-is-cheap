@@ -111,6 +111,37 @@ class PreflightTests(unittest.TestCase):
                 self.assertEqual(report["command"], "")
                 self.assertIn(f"{profile}.config.toml", result.stdout)
 
+    def test_business_preflight_and_launcher_reject_shared_home_and_files(self):
+        self.env["AGENT_TOOLS_FILE"] = str(ROOT / "scripts/agent-tools.zsh")
+        (self.root / "bin/agent-endpoint.py").symlink_to(ROOT / "scripts/agent-endpoint.py")
+        (self.root / "bin/python3").symlink_to(sys.executable)
+        for case in (".codex-agent", "business", ".codex", "config.toml", "auth.json", "business-x.config.toml"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=self.root) as temp:
+                self.env["HOME"] = temp
+                business = Path(temp) / ".codex-agent/business"
+                business.mkdir(parents=True)
+                for name in ("config.toml", "auth.json", "business-x.config.toml"):
+                    (business / name).write_text("")
+                if case in (".codex-agent", "business"):
+                    directory = business if case == "business" else business.parent
+                    real = directory.rename(Path(temp) / "real")
+                    directory.symlink_to(real)
+                elif case == ".codex":
+                    (Path(temp) / case).symlink_to(business)
+                else:
+                    (Path(temp) / "other").hardlink_to(business / case)
+                result, report = self.preflight("--task", BODY, provider="business-x")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(report["setup_status"], "fail")
+                self.assertEqual(report["command"], "")
+                self.assertIn(str(business), report["failure"])
+                launcher = subprocess.run(
+                    ["zsh", "-f", "-c", 'source "$AGENT_TOOLS_FILE"; _codex_agent_require_home business-x'],
+                    env=self.env, capture_output=True, text=True,
+                )
+                self.assertEqual(launcher.returncode, 1, launcher.stderr)
+                self.assertIn(str(business), launcher.stderr)
+
     def test_optional_envelope_setup_failure_never_prints_dispatch(self):
         wrapper = self.root / "bin/agent-sandbox"
         wrapper.write_text("#!/bin/sh\necho 'unsupported original permission profile' >&2\nexit 1\n")

@@ -11,6 +11,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +92,47 @@ class BusinessModelDefaultsTests(unittest.TestCase):
             self.assertTrue(module.sync_business(config, PROFILES))
             self.assertFalse(module.sync_business(config, PROFILES))
             self.assertEqual(tomllib.loads(config.read_text())["notify"], ["keep"])
+
+    def test_business_sync_rejects_shared_targets_before_writing(self) -> None:
+        for case in (".codex-agent", "business", ".codex", "config.toml", "business-max.config.toml"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, HOME=temp):
+                home = Path(temp) / ".codex-agent/business"
+                home.mkdir(parents=True)
+                config = home / "config.toml"
+                config.write_text('model = "old"')
+                if case in (".codex-agent", "business"):
+                    directory = home if case == "business" else home.parent
+                    real = directory.rename(Path(temp) / "real")
+                    directory.symlink_to(real)
+                elif case == ".codex":
+                    (Path(temp) / case).symlink_to(home)
+                else:
+                    (home / case).touch()
+                    (Path(temp) / "other").hardlink_to(home / case)
+                before = {p.name: (p.stat().st_ino, p.read_bytes()) for p in home.iterdir()}
+                with self.assertRaises(ValueError):
+                    module.sync_business(config, PROFILES)
+                if case != "business-max.config.toml":
+                    with self.assertRaises(ValueError):
+                        module.sync(config, CARD)
+                self.assertEqual({p.name: (p.stat().st_ino, p.read_bytes()) for p in home.iterdir()}, before)
+
+    def test_business_sync_does_not_require_or_manage_auth(self) -> None:
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, HOME=temp):
+            home = Path(temp) / ".codex-agent/business"
+            home.mkdir(parents=True)
+            config = home / "config.toml"
+            config.write_text("")
+            auth = home / "auth.json"
+            self.assertTrue(module.sync_business(config, PROFILES))
+            self.assertFalse(os.path.lexists(auth))
+            other = Path(temp) / "other"
+            other.write_text("synthetic")
+            auth.hardlink_to(other)
+            config.write_text("")
+            self.assertTrue(module.sync_business(config, PROFILES))
+            self.assertTrue(auth.samefile(other))
+            self.assertEqual(auth.read_text(), "synthetic")
 
     def test_invalid_config_and_symlink_do_not_replace_file(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

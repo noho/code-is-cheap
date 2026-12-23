@@ -142,14 +142,19 @@ fi
 if [[ "$runtime" == codex ]]; then
   if [[ "$provider" == business || "$provider" == business-x || "$provider" == business-max ]]; then
     profile_home="$HOME/.codex-agent/business"
-    if [[ -L "$profile_home" || "$profile_home" -ef "$HOME/.codex" ||
+    if [[ -L "$HOME/.codex-agent" || -L "$profile_home" || ! -d "$profile_home" ||
+          "$profile_home" -ef "$HOME/.codex" ||
           "$profile_home/auth.json" -ef "$HOME/.codex/auth.json" ]]; then
       failures+=("需要独立的 business home: $profile_home")
+    else
+      for file in config.toml auth.json "$provider.config.toml"; do
+        path="$profile_home/$file"
+        if [[ -L "$path" || ! -f "$path" || ! -r "$path" ]] ||
+           ! python3 -c 'import os, sys; sys.exit(os.lstat(sys.argv[1]).st_nlink != 1)' "$path"; then
+          failures+=("business 文件缺失或不独立: $path")
+        fi
+      done
     fi
-    for file in config.toml auth.json "$provider.config.toml"; do
-      [[ -f "$profile_home/$file" && -r "$profile_home/$file" && ! -L "$profile_home/$file" ]] ||
-        failures+=("business 文件缺失或不独立: $profile_home/$file")
-    done
   else
     profile_home="$HOME/.codex"
     [[ -r "$profile_home/$provider.config.toml" ]] || failures+=("codex 模型卡未部署: $profile_home/$provider.config.toml（跑 scripts/sync-codex-agent.sh）")

@@ -838,6 +838,31 @@ class CodexCATests(unittest.TestCase):
         self.assertIn(str(auth), err)
         execute.assert_not_called()
 
+    def test_business_shared_home_and_files_stop_check_and_launch(self):
+        home = self.root / "home"
+        business = home / ".codex-agent/business"
+        for case in (".codex-agent", "business", ".codex", "config.toml", "auth.json", "business-x.config.toml"):
+            business.mkdir(parents=True)
+            if case in (".codex-agent", "business"):
+                directory = business if case == "business" else business.parent
+                real = directory.rename(home / "real")
+                directory.symlink_to(real)
+            elif case == ".codex":
+                (home / case).symlink_to(business)
+            else:
+                (business / case).touch()
+                (home / "other").hardlink_to(business / case)
+            for check in (True, False):
+                with self.subTest(case=case, check=check):
+                    code, out, err, execute = self.run_main({"CODEX_CA_CERTIFICATE": str(self.ca)},
+                                                           check=check, subscription="business-x")
+                    self.assertEqual(code, 1, err)
+                    self.assertIn("business requires an independent", err)
+                    self.assertNotIn("setup_status=ok", out)
+                    execute.assert_not_called()
+                    self.assertFalse(list(self.root.glob("agent-sandbox.*")))
+            shutil.rmtree(home)
+
     def test_subscription_denied_selected_card_stops_check_and_launch(self):
         for provider, _, _ in GPT_PROFILES + BUSINESS_PROFILES:
             source = self.root/'home'/('.codex-agent/business' if provider.startswith('business') else '.codex')

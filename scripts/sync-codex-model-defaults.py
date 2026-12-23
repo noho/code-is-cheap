@@ -49,10 +49,28 @@ def compose(original: str, card: str) -> str:
     return result
 
 
+def require_business_home(home: Path) -> None:
+    personal = Path.home() / ".codex"
+    if (home.parent.is_symlink() or home.is_symlink() or not home.is_dir()
+            or (personal.exists() and home.samefile(personal))):
+        raise ValueError(f"business home must be an independent directory: {home}")
+
+
+def read_target(path: Path) -> str | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f"config must be an existing regular file without links: {path}")
+    return path.read_text()
+
+
 def sync(config: Path, card: Path) -> bool:
-    if config.parent.is_symlink() or config.is_symlink() or not config.is_file():
-        raise ValueError(f"config must be an existing regular file, not a symlink: {config}")
-    original = config.read_text()
+    require_business_home(config.parent)
+    original = read_target(config)
+    if original is None:
+        raise ValueError(f"config must be an existing regular file: {config}")
     result = compose(original, card.read_text())
     if result == original:
         return False
@@ -70,7 +88,7 @@ def replace(config: Path, original: str | None, result: str, mode: int) -> None:
             stream.write(result)
             stream.flush()
             os.fsync(stream.fileno())
-        if config.is_symlink() or (config.read_text() if config.exists() else None) != original:
+        if read_target(config) != original:
             raise ValueError(f"config changed during sync; retry: {config}")
         os.replace(tmp_name, config)
     finally:
@@ -80,8 +98,7 @@ def replace(config: Path, original: str | None, result: str, mode: int) -> None:
 
 def sync_business(config: Path, profiles: Path) -> bool:
     home = config.parent
-    if home.is_symlink():
-        raise ValueError(f"business home must be a real directory: {home}")
+    require_business_home(home)
     cards = {}
     for suffix, effort in (("", "high"), ("-x", "xhigh"), ("-max", "max")):
         source = profiles / f"gpt-6-astra{suffix}" / "config.toml"
@@ -89,9 +106,7 @@ def sync_business(config: Path, profiles: Path) -> bool:
         if values != {"model": ASTRA_MODEL, "model_reasoning_effort": effort}:
             raise ValueError(f"unexpected Astra card: {source}")
         dest = home / f"business{suffix}.config.toml"
-        if dest.is_symlink() or (dest.exists() and not dest.is_file()):
-            raise ValueError(f"invalid business card destination: {dest}")
-        original = dest.read_text() if dest.exists() else None
+        original = read_target(dest)
         if original and tomllib.loads(original).keys() - set(KEYS):
             raise ValueError(f"refusing to overwrite unrelated settings in {dest}")
         result = "".join(f"{key} = {json.dumps(values[key])}\n" for key in KEYS)
