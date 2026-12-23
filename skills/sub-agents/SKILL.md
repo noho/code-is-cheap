@@ -13,12 +13,14 @@ description: "通过 claude-agent-run、codex-agent-run 或 agy-agent-run 启动
 | Runtime | Runner | Providers |
 | --- | --- | --- |
 | Claude Code | `claude-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax` |
-| Codex | `codex-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business` |
+| Codex | `codex-agent-run` | `ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max` |
 | Antigravity (`agy`) | `agy-agent-run` | `neon neon-x carbon hydrogen hydrogen-x` |
 
 `--provider magnitude` 连接已手动启动的 Magnitude 服务。服务可以在本机或局域网另一台机器上运行。两个 runner 分别使用 `magnitude.claude` 和 `magnitude.codex` 的地址，均不会启动或停止服务。
 
-Astra 与 Sol 均提供默认 high、`-x` xhigh 和 `-max` max 三档；Astra 上游为 `gpt-6.3-astra`，Sol 上游为 `gpt-6.1-sol`。这些 provider 使用订阅登录，不需要 API key 或 shim；`business` 同步 Sol 默认 high，Luna 保持 max。旧 `gpt-6-astra-xhigh` 不再是受支持的 runner provider。
+Astra 与 Sol 均提供默认 high、`-x` xhigh 和 `-max` max 三档；Astra 上游为 `gpt-6.3-astra`，Sol 上游为 `gpt-6.1-sol`。这些 provider 使用订阅登录，不需要 API key 或 shim。Luna 保持 max。旧 `gpt-6-astra-xhigh` 不再是受支持的 runner provider。
+
+`business`、`business-x`、`business-max` 均使用 `gpt-6.3-astra`，依次为 high、xhigh、max。三档的 CLI 和 runner 共用 `~/.codex-agent/business/` 的独立登录、设置与会话，resume 按所选档位加载模型卡。缺少独立配置、登录文件或模型卡时停止，勿改用个人账号。runner 别名 `biz` 对应 `business`，preflight 使用正式名称。首次登录可在同步模型卡后运行 `business_codex login`。三档均支持 `<provider>_codex app` 和 `<provider>_codex_app`。high 沿用 Business home，xhigh 和 max 各自保留会话及从 Business home 初始化的登录副本，已有副本不会自动更新。
 
 Antigravity (`agy`) 使用本机 `agy` 登录态（如 Google AI Ultra / Pro 订阅），不需要 API key 或 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若任务正文以 `/` 开头且需按纯字面发送，可透传 `-- --disable-slash-commands`。
 

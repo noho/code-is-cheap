@@ -30,6 +30,11 @@ GPT_PROFILES = (
     ("gpt-6-sol-x", "gpt-6.1-sol", "xhigh"),
     ("gpt-6-sol-max", "gpt-6.1-sol", "max"),
 )
+BUSINESS_PROFILES = (
+    ("business", "gpt-6.3-astra", "high"),
+    ("business-x", "gpt-6.3-astra", "xhigh"),
+    ("business-max", "gpt-6.3-astra", "max"),
+)
 loader = importlib.machinery.SourceFileLoader('agent_sandbox', str(ROOT/'scripts/agent-sandbox'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 sandbox = importlib.util.module_from_spec(spec)
@@ -655,7 +660,8 @@ class CodexCATests(unittest.TestCase):
             self.prepare(env, route='http://example.com/v1')
         self.assertEqual(env, before)
 
-    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, magnitude=False):
+    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, magnitude=False,
+                 subscription_auth='{"synthetic":"subscription-login"}\n'):
         home = self.root/'home'; config = home/'.codex'; config.mkdir(parents=True, exist_ok=True)
         (config/'config.toml').write_text('model = "synthetic-model"\nmodel_provider = "mock"\n[model_providers.mock]\nname = "mock"\nbase_url = "'+route+'"\nrequires_openai_auth = false\n')
         (config/'gpt-6-sol.config.toml').write_text('')
@@ -664,10 +670,16 @@ class CodexCATests(unittest.TestCase):
             (config/'magnitude.config.toml').write_text('model_provider = "magnitude"\n')
             (config/'config.toml').write_text((config/'config.toml').read_text().replace('mock', 'magnitude'))
         if subscription:
+            profile = provider
+            if provider.startswith('business'):
+                (config/'auth.json').write_text('personal')
+                config = home/'.codex-agent/business'
+                config.mkdir(parents=True, exist_ok=True)
+                profile = provider.replace('business', 'gpt-6-astra')
             (config/'config.toml').write_text('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\n')
-            shutil.copyfile(ROOT/f'codex-agent/profiles/{provider}/config.toml', config/f'{provider}.config.toml')
+            shutil.copyfile(ROOT/f'codex-agent/profiles/{profile}/config.toml', config/f'{provider}.config.toml')
             auth = config/'auth.json'
-            auth.write_text('{"synthetic":"subscription-login"}\n'); auth.chmod(0o600)
+            auth.write_text(subscription_auth); auth.chmod(0o600)
         listing = self.root/'list.json'; listing.write_text(json.dumps(list(map(str, denies or [self.root/'secret']))))
         (self.root/'secret').write_text('synthetic denied input')
         runner = self.root/(runtime+'-agent-run'); runner.write_text('synthetic runner')
@@ -773,7 +785,8 @@ class CodexCATests(unittest.TestCase):
             execute.assert_not_called()
 
     def test_subscription_check_and_launch_classification_and_staging(self):
-        for provider, model, effort in GPT_PROFILES:
+        for provider, model, effort in GPT_PROFILES + BUSINESS_PROFILES:
+            source = self.root/'home'/('.codex-agent/business' if provider.startswith('business') else '.codex')
             for check in (True, False):
                 with self.subTest(provider=provider, check=check):
                     code, out, err, execute = self.run_main({'CODEX_CA_CERTIFICATE':str(self.ca)},
@@ -789,7 +802,8 @@ class CodexCATests(unittest.TestCase):
                     self.assertEqual((config['model'], config['model_reasoning_effort']), (model, effort))
                     self.assertNotIn('model_provider', config)
                     self.assertEqual((home/f'{provider}.config.toml').read_text(), '')
-                    self.assertEqual((home/'auth.json').read_bytes(), (self.root/'home/.codex/auth.json').read_bytes())
+                    self.assertEqual(child['AGENT_SANDBOX_CODEX_PROVIDER'], provider)
+                    self.assertEqual((home/'auth.json').read_bytes(), (source/'auth.json').read_bytes())
                     self.assertEqual((home/'auth.json').stat().st_mode & 0o777, 0o600)
                     self.assertEqual(state.stat().st_mode & 0o777, 0o700)
                     self.assertEqual(child['CODEX_CA_CERTIFICATE'], str(self.ca))
@@ -811,9 +825,60 @@ class CodexCATests(unittest.TestCase):
                     for key in ('allowAppleEvents', 'enableWeakerNestedSandbox', 'enableWeakerNetworkIsolation'):
                         self.assertIs(settings[key], False)
 
+    def test_business_sandbox_alias_and_denied_account(self):
+        with unittest.mock.patch.object(shutil, "which", return_value="/mock/codex-agent-run"):
+            _, options, command = sandbox.parse_runner(
+                ["codex-agent-run", "--provider", "biz", "--prompt", "test"], self.cwd)
+        self.assertEqual(options["--provider"], "business")
+        self.assertEqual(command[command.index("--provider") + 1], "business")
+        auth = self.root / "home/.codex-agent/business/auth.json"
+        code, out, err, execute = self.run_main({"CODEX_CA_CERTIFICATE": str(self.ca)}, check=True,
+                                               subscription="business-max", denies=[auth])
+        self.assertEqual(code, 1)
+        self.assertNotIn("setup_status=ok", out)
+        self.assertIn(str(auth), err)
+        execute.assert_not_called()
+
+    def test_business_empty_auth_stops_check_and_launch(self):
+        for check in (True, False):
+            with self.subTest(check=check):
+                code, out, err, execute = self.run_main({"CODEX_CA_CERTIFICATE": str(self.ca)},
+                    check=check, subscription="business-max", subscription_auth="")
+                self.assertEqual(code, 1, err)
+                self.assertIn("business_codex login", err)
+                self.assertNotIn("setup_status=ok", out)
+                execute.assert_not_called()
+                self.assertFalse(list(self.root.glob("agent-sandbox.*")))
+
+    def test_business_shared_home_and_files_stop_check_and_launch(self):
+        home = self.root / "home"
+        business = home / ".codex-agent/business"
+        for case in (".codex-agent", "business", ".codex", "config.toml", "auth.json", "business-x.config.toml"):
+            business.mkdir(parents=True)
+            if case in (".codex-agent", "business"):
+                directory = business if case == "business" else business.parent
+                real = directory.rename(home / "real")
+                directory.symlink_to(real)
+            elif case == ".codex":
+                (home / case).symlink_to(business)
+            else:
+                (business / case).touch()
+                (home / "other").hardlink_to(business / case)
+            for check in (True, False):
+                with self.subTest(case=case, check=check):
+                    code, out, err, execute = self.run_main({"CODEX_CA_CERTIFICATE": str(self.ca)},
+                                                           check=check, subscription="business-x")
+                    self.assertEqual(code, 1, err)
+                    self.assertIn("business requires an independent", err)
+                    self.assertNotIn("setup_status=ok", out)
+                    execute.assert_not_called()
+                    self.assertFalse(list(self.root.glob("agent-sandbox.*")))
+            shutil.rmtree(home)
+
     def test_subscription_denied_selected_card_stops_check_and_launch(self):
-        for provider, _, _ in GPT_PROFILES:
-            card = self.root / f'home/.codex/{provider}.config.toml'
+        for provider, _, _ in GPT_PROFILES + BUSINESS_PROFILES:
+            source = self.root/'home'/('.codex-agent/business' if provider.startswith('business') else '.codex')
+            card = source / f'{provider}.config.toml'
             for check in (True, False):
                 with self.subTest(provider=provider, check=check):
                     code, out, err, execute = self.run_main({'CODEX_CA_CERTIFICATE':str(self.ca)}, check=check,

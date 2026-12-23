@@ -523,7 +523,12 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
         old_card = self.home / 'gpt-6-astra-xhigh.config.toml'
         old_card.write_text('model="gpt-6-astra"\nmodel_reasoning_effort="xhigh"\n'); old_card.chmod(0o600)
         first=self.run_sync(); self.assertEqual(first.returncode,0,first.stderr)
-        expected = tomllib.loads(original) | {"model": "gpt-6.1-sol", "model_reasoning_effort": "high"}
+        expected = tomllib.loads(original) | {"model": "gpt-6.3-astra", "model_reasoning_effort": "high"}
+        for suffix, effort in (("", "high"), ("-x", "xhigh"), ("-max", "max")):
+            card = business / f"business{suffix}.config.toml"
+            self.assertEqual(tomllib.loads(card.read_text()), {"model": "gpt-6.3-astra", "model_reasoning_effort": effort})
+            self.assertEqual(card.stat().st_mode & 0o777, 0o600)
+            self.assertFalse((self.home / card.name).exists())
         self.assertEqual(tomllib.loads(business_config.read_text()), expected)
         self.assertEqual(business_config.stat().st_mode & 0o777, 0o640)
         business_bytes = business_config.read_bytes()

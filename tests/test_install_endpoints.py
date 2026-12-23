@@ -32,6 +32,11 @@ GPT_PROFILES = (
     ("gpt-6-sol-x", "gpt-6.1-sol", "xhigh"),
     ("gpt-6-sol-max", "gpt-6.1-sol", "max"),
 )
+BUSINESS_PROFILES = (
+    ("business", "gpt-6.3-astra", "high"),
+    ("business-x", "gpt-6.3-astra", "xhigh"),
+    ("business-max", "gpt-6.3-astra", "max"),
+)
 loader = importlib.machinery.SourceFileLoader(
     "endpoint_shim", str(ROOT / "codex-agent/bin/codex-auto-review-shim")
 )
@@ -1410,9 +1415,23 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
             'assert "AGENT_RUN_ERROR_FD" not in os.environ\n'
             'print(json.dumps({"type":"turn.completed"}))\n')
 
+    def stage_business_profiles(self):
+        home = self.home / ".codex-agent/business"
+        home.mkdir(parents=True)
+        (home / "config.toml").write_text('model="gpt-6.3-astra"\nmodel_reasoning_effort="high"\nnotify=["keep"]\n')
+        (home / "auth.json").write_text("synthetic business")
+        (self.home / ".codex/auth.json").write_text("synthetic personal")
+        for provider, _, _ in BUSINESS_PROFILES:
+            profile = provider.replace("business", "gpt-6-astra")
+            shutil.copyfile(ROOT / f"codex-agent/profiles/{profile}/config.toml", home / f"{provider}.config.toml")
+        return home
+
     def test_subscription_runner_selection_aliases_and_resume_use_no_connections(self):
         self.stage_subscription_profiles()
-        selections = [(p, p, m, e) for p, m, e in GPT_PROFILES]
+        business = self.stage_business_profiles()
+        original = {p: p.read_bytes() for p in business.iterdir()}
+        selections = [(p, p, m, e) for p, m, e in GPT_PROFILES + BUSINESS_PROFILES]
+        selections.append(("biz", "business", "gpt-6.3-astra", "high"))
         selections += [("astra", "gpt-6-astra", "gpt-6.3-astra", "high"),
                        ("sol", "gpt-6-sol", "gpt-6.1-sol", "high")]
         for provider, selected, model, effort in selections:
@@ -1427,9 +1446,11 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                         self.assertIn("resume", native["argv"])
                         self.assertIn(args[1], native["argv"])
                     self.assertEqual(native["argv"].count("-p"), 1)
-                    self.assertEqual(native["home"], str(self.home / ".codex"))
+                    home = business if selected.startswith("business") else self.home / ".codex"
+                    self.assertEqual(native["home"], str(home))
                     self.assertEqual(native["sqlite"], native["home"])
                     self.assertEqual(native["card"], {"model": model, "model_reasoning_effort": effort})
+        self.assertEqual(original, {p: p.read_bytes() for p in business.iterdir()})
         calls = [json.loads(line) for line in self.helper_calls.read_text().splitlines()]
         self.assertEqual({call[0] for call in calls}, {"--runner-error-contract", "--exec-native"})
         self.assertFalse(self.config.exists())
@@ -1485,12 +1506,11 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
         private_doc(self.home, {"default": {}, "override": {"ds-flash": {"codex": conn()}}})
         shutil.copyfile(ROOT / "codex-agent/profiles/ds-flash/config.toml",
                         self.home / ".codex/ds-flash.config.toml")
-        business_home = self.home / ".codex-agent/business"
-        business_home.mkdir(parents=True)
-        (business_home / "config.toml").write_text('model="business-model"\n')
-        for provider, home in (("ds-flash", self.home / ".codex"), ("business", business_home)):
+        business_home = self.stage_business_profiles()
+        for provider, model, effort in (("ds-flash", "deepseek-flash", None), *BUSINESS_PROFILES):
+            home = business_home if provider.startswith("business") else self.home / ".codex"
             folder = home / "sessions"
-            folder.mkdir()
+            folder.mkdir(exist_ok=True)
             rollout = folder / "rollout-synthetic-missing-id.jsonl"
             original = (json.dumps({"type": "session_meta", "payload": {"model_provider": "openai"}}) + "\n" +
                         json.dumps({"type": "turn_context", "payload": {"model": "gpt-6.1-sol"}}) + "\n" +
@@ -1506,14 +1526,279 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                         env=self.env, capture_output=True, text=True)
                     self.assertEqual(done.returncode, 0, done.stderr)
                     native = json.loads(self.selection.read_text())
-                    expected = (["resume", "-p", provider, *forwarded[1:]]
-                                if provider != "business" else forwarded)
+                    expected = ["resume", "-p", provider, *forwarded[1:]]
                     self.assertEqual(native["argv"], expected)
                     self.assertEqual(native["home"], str(home))
                     self.assertEqual(native["sqlite"], str(home))
-                    self.assertEqual(native["card"]["model"], "business-model" if provider == "business" else "deepseek-flash")
+                    self.assertEqual(native["card"]["model"], model)
+                    if effort:
+                        self.assertEqual(native["card"]["model_reasoning_effort"], effort)
                     self.assertEqual(rollout.read_bytes(), original)
                     self.assertEqual(list(folder.iterdir()), [rollout])
+
+    def test_business_never_falls_back_to_personal_home(self):
+        self.stage_subscription_profiles()
+        business = self.stage_business_profiles()
+        personal = self.home / ".codex"
+        for provider, _, _ in BUSINESS_PROFILES:
+            card = business / f"{provider}.config.toml"
+            shutil.copyfile(card, personal / card.name)
+            for path in (card, business / "config.toml", business / "auth.json"):
+                with self.subTest(provider=provider, path=path):
+                    saved = path.read_bytes()
+                    path.unlink()
+                    done = self.run_runner("codex", provider=provider)
+                    self.assertEqual(done.returncode, 2, done.stderr)
+                    self.assertIn("not executed", done.stderr)
+                    self.assertFalse(self.selection.exists())
+                    path.write_bytes(saved)
+        done = self.run_runner("codex", provider="biz", env=self.env | {"AGENT_SANDBOX_CODEX_HOME": str(personal)})
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertFalse(self.selection.exists())
+        auth = business / "auth.json"
+        auth.unlink()
+        for link in (auth.symlink_to, auth.hardlink_to):
+            link(personal / "auth.json")
+            done = self.run_runner("codex", provider="business-max")
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertFalse(self.selection.exists())
+            auth.unlink()
+
+    def test_business_login_allows_missing_or_empty_independent_auth(self):
+        self.stage_subscription_profiles()
+        business = self.stage_business_profiles()
+        auth = business / "auth.json"
+        auth.unlink()
+        personal = self.home / ".codex/auth.json"
+
+        def login():
+            return subprocess.run(["zsh", "-f", "-c", 'source "$1"; business_codex login',
+                "_", str(ROOT / "scripts/agent-tools.zsh")], env=self.env, capture_output=True, text=True)
+
+        done = login()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        native = json.loads(self.selection.read_text())
+        self.assertEqual(native["argv"], ["-p", "business", "login"])
+        self.assertEqual(native["home"], str(business))
+        self.assertEqual(native["sqlite"], str(business))
+        self.selection.unlink()
+        self.assertEqual(self.run_runner("codex", provider="business").returncode, 2)
+        auth.touch()
+        done = login()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.selection.read_text()), native)
+        self.selection.unlink()
+        empty = auth.rename(self.home / "empty")
+        auth.hardlink_to(empty)
+        self.assertNotEqual(login().returncode, 0)
+        auth.unlink()
+        for target in (personal, personal.with_name("absent"), empty):
+            auth.symlink_to(target)
+            self.assertNotEqual(login().returncode, 0)
+            auth.unlink()
+        self.assertFalse(self.selection.exists())
+        self.assertEqual(personal.read_text(), "synthetic personal")
+
+    def stage_business_app(self):
+        self.stage_subscription_profiles()
+        business = self.stage_business_profiles()
+        # Give the personal home conflicting cards, settings and credentials.
+        for provider, _, _ in BUSINESS_PROFILES:
+            (self.home / f".codex/{provider}.config.toml").write_text('model="personal"\n')
+        app = self.home / "ChatGPT.app"
+        app.mkdir()
+        self.launchers = self.home / "launchers.zsh"
+        self.launchers.write_text((ROOT / "scripts/agent-tools.zsh").read_text()
+                                  .replace("/Applications/ChatGPT.app", str(app)))
+        composer = self.bins / "compose-codex-app-config.py"
+        shutil.copy2(ROOT / "scripts" / composer.name, composer)
+        composer.chmod(0o755)
+        self.capture = self.home / "open-args"
+        self.app_data = self.home / ".codex-agent/app-data"
+        return business
+
+    def run_business_app(self, launch, **env):
+        self.capture.unlink(missing_ok=True)
+        return subprocess.run(["zsh", "-f", "-c", 'source "$1"; '
+            'function /usr/bin/open() { print -rl -- "$@" > "$APP_OPEN_CAPTURE"; }; ' + launch + ' "$2"',
+            "_", str(self.launchers), str(self.home)], capture_output=True, text=True,
+            env=self.env | {"APP_OPEN_CAPTURE": str(self.capture)} | env)
+
+    def test_business_empty_auth_stops_cli_runner_and_high_app(self):
+        business = self.stage_business_app()
+        (business / "auth.json").write_bytes(b"")
+        for provider, _, _ in BUSINESS_PROFILES:
+            with self.subTest(provider=provider):
+                cli = subprocess.run(["zsh", "-f", "-c", 'source "$1"; "$2"', "_",
+                    str(self.launchers), f"{provider}_codex"], env=self.env, capture_output=True, text=True)
+                self.assertEqual(cli.returncode, 1, cli.stderr)
+                self.assertIn("business_codex login", cli.stderr)
+                runner = self.run_runner("codex", provider=provider)
+                self.assertEqual(runner.returncode, 2, runner.stderr)
+                self.assertIn("not executed", runner.stderr)
+                self.assertFalse(self.selection.exists())
+        done = self.run_business_app("business_codex app")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("business_codex login", done.stderr)
+        self.assertFalse(self.capture.exists())
+
+    def test_business_app_checks_composed_home_and_files_before_open(self):
+        self.stage_business_app()
+        composer = self.bins / "compose-codex-app-config.py"
+        outside = self.home / "config.toml"
+        done = subprocess.run([str(composer), "--business-tier", "business-x", "--out", str(outside)],
+                              env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertFalse(outside.exists())
+        self.assertFalse(self.app_data.exists())
+        composer.write_text('#!/bin/sh\nprintf "%s\\n" "$REPORTED_HOME"\n')
+        for tier in ("business-x", "business-max"):
+            home = self.app_data / tier / "home"
+            home.mkdir(parents=True)
+            files = (home / "config.toml", home / "auth.json")
+            for path in files:
+                path.write_text("stale")
+            # Even a complete old home must not mask a successful compose elsewhere.
+            done = self.run_business_app(f"{tier}_codex_app", REPORTED_HOME=str(home.parent / "other"))
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertFalse(self.capture.exists())
+            for path in files:
+                for state in ("missing", "empty"):
+                    with self.subTest(path=path, state=state):
+                        if state == "missing":
+                            path.unlink()
+                        else:
+                            path.write_bytes(b"")
+                        done = self.run_business_app(f"{tier}_codex_app", REPORTED_HOME=str(home))
+                        self.assertEqual(done.returncode, 1, done.stderr)
+                        self.assertFalse(self.capture.exists())
+                        path.write_text("stale")
+
+    def test_business_app_both_forms_preserve_high_and_isolate_tier_logins(self):
+        business = self.stage_business_app()
+        personal = self.home / ".codex"
+        (business / "history.jsonl").write_text("high history")
+        high_data = self.app_data / "business"
+        high_data.mkdir(parents=True)
+        (high_data / "state").write_text("high state")
+        original = {p: p.read_bytes() for d in (personal, business) for p in d.iterdir()}
+        for provider, model, effort in BUSINESS_PROFILES:
+            user_data = self.app_data / provider
+            home = business if provider == "business" else user_data / "home"
+            auth = home / "auth.json"
+            for launch in (f"{provider}_codex app", f"{provider}_codex_app"):
+                with self.subTest(launch=launch):
+                    done = self.run_business_app(launch)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    args = self.capture.read_text().splitlines()
+                    for key in ("CODEX_HOME", "CODEX_SQLITE_HOME"):
+                        self.assertIn(f"{key}={home}", args)
+                    self.assertIn(f"CODEX_ELECTRON_USER_DATA_PATH={user_data}", args)
+                    self.assertIn(f"--user-data-dir={user_data}", args)
+                    config = tomllib.loads((home / "config.toml").read_text())
+                    self.assertEqual((config["model"], config["model_reasoning_effort"]), (model, effort))
+                    self.assertEqual(config["notify"], ["keep"])
+                    self.assertNotIn("sandbox_mode", config)
+                    if provider == "business":
+                        self.assertFalse((user_data / "home").exists())
+                        continue
+                    self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(auth.stat().st_nlink, 1)
+                    self.assertFalse(auth.is_symlink())
+                    history = home / "history.jsonl"
+                    if launch.endswith(" app"):
+                        self.assertEqual(auth.read_text(), "synthetic business")
+                        auth.write_text(f"refreshed {provider}")
+                        history.write_text(provider)
+                        with (home / "config.toml").open("a") as f:
+                            f.write('\n[desktop]\nstate="keep"\n')
+                    else:
+                        self.assertEqual(auth.read_text(), f"refreshed {provider}")
+                        self.assertEqual(history.read_text(), provider)
+                        self.assertEqual(config["desktop"], {"state": "keep"})
+        self.assertEqual((high_data / "state").read_text(), "high state")
+        self.assertEqual(original, {p: p.read_bytes() for d in (personal, business) for p in d.iterdir()})
+        self.assertFalse(self.helper_calls.exists())
+        (business / "config.toml").write_text('model="old"')
+        done = self.run_business_app("business_codex_app")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("sync-codex-agent.sh", done.stderr)
+        self.assertFalse(self.capture.exists())
+
+    def test_business_app_reseeds_only_a_missing_copy_without_personal_home(self):
+        business = self.stage_business_app()
+        (self.home / ".codex").rename(self.home / "unused-personal-home")
+        auth = self.app_data / "business-x/home/auth.json"
+        for source, expected in (("original", "original"), ("rotated", "original"), ("latest", "latest")):
+            (business / "auth.json").write_text(source)
+            if source == "latest":
+                auth.unlink()
+            done = self.run_business_app("business-x_codex_app")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(auth.read_text(), expected)
+        self.assertFalse((self.home / ".codex").exists())
+
+    def test_business_app_rejects_unsafe_sources_and_destinations(self):
+        business = self.stage_business_app()
+        personal = self.home / ".codex"
+        home = self.app_data / "business-x/home"
+        original = {p: p.read_bytes() for p in personal.iterdir()}
+
+        def rejected(**env):
+            done = self.run_business_app("business-x_codex app", **env)
+            self.assertNotEqual(done.returncode, 0, done.stderr)
+            self.assertFalse(self.capture.exists())
+
+        rejected(AGENT_SANDBOX_CODEX_HOME=str(personal), AGENT_SANDBOX_CODEX_PROVIDER="business-x")
+        for name in ("config.toml", "business-x.config.toml", "auth.json"):
+            path = business / name
+            data = path.read_bytes()
+            path.unlink()
+            rejected()
+            path.symlink_to(personal / name)
+            rejected()
+            path.unlink()
+            path.write_bytes(data)
+        for path in (self.app_data, home.parent, home):
+            with self.subTest(path=path):
+                path.symlink_to(personal, target_is_directory=True)
+                rejected()
+                path.unlink()
+                path.mkdir()
+        for name in ("config.toml", "auth.json"):
+            path = home / name
+            for link in (path.symlink_to, path.hardlink_to):
+                with self.subTest(name=name, link=link):
+                    link(personal / name)
+                    rejected()
+                    path.unlink()
+            path.symlink_to(personal / "absent")
+            rejected()
+            path.unlink()
+        (business / "auth.json").write_bytes(b"")
+        rejected()
+        self.assertFalse((home / "auth.json").exists())
+        self.assertEqual(original, {p: p.read_bytes() for p in personal.iterdir()})
+
+    def test_business_app_auth_publish_failure_never_opens_or_overwrites(self):
+        business = self.stage_business_app()
+        home = self.app_data / "business-max/home"
+        # Simulate another login winning the race after the private copy was written.
+        composer = self.bins / "compose-codex-app-config.py"
+        composer.write_text('#!' + sys.executable + '\n' +
+            'import os,runpy\nfrom pathlib import Path\n'
+            'link = os.link\n'
+            'def race(src, dst, **kwargs):\n'
+            f'    Path({str(home / "auth.json")!r}).write_text("concurrent login")\n'
+            '    link(src, dst, **kwargs)\n'
+            'os.link = race\n'
+            f'runpy.run_path({str(ROOT / "scripts" / composer.name)!r}, run_name="__main__")\n')
+        done = self.run_business_app("business-max_codex_app")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertFalse(self.capture.exists())
+        self.assertEqual((home / "auth.json").read_text(), "concurrent login")
+        self.assertEqual((business / "auth.json").read_text(), "synthetic business")
+        self.assertFalse(list(home.glob(".auth.json.*")))
 
     def test_renamed_runner_provider_is_rejected_even_with_retained_card(self):
         self.stage_subscription_profiles()
@@ -1535,7 +1820,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
         self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_subscription_both_public_app_forms_dispatch(self):
-        for provider, _, _ in GPT_PROFILES:
+        for provider, _, _ in GPT_PROFILES + BUSINESS_PROFILES:
             for launch in (f"{provider}_codex app", f"{provider}_codex_app"):
                 with self.subTest(launch=launch):
                     done = subprocess.run(["zsh", "-f", "-c", 'source "$1"; '

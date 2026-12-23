@@ -153,7 +153,7 @@ _codex_agent_home() {
     print -r -- "$AGENT_SANDBOX_CODEX_HOME"
     return
   fi
-  if [[ "$1" == business ]]; then
+  if [[ "$1" == (business|business-x|business-max) ]]; then
     print -r -- "$HOME/.codex-agent/business"
   else
     print -r -- "$HOME/.codex"
@@ -181,6 +181,8 @@ _codex_agent_title() {
     gpt-6-sol)   print -r -- "CodexAgent-GPT-6-Sol" ;;
     gpt-6-luna)  print -r -- "CodexAgent-GPT-6-Luna" ;;
     business)    print -r -- "CodexAgent-Business" ;;
+    business-x)  print -r -- "CodexAgent-Business-X" ;;
+    business-max) print -r -- "CodexAgent-Business-Max" ;;
     *)        return 1 ;;
   esac
 }
@@ -232,19 +234,41 @@ _codex_agent_require_home() {
     echo "$agent_id Codex home 不存在：$codex_home" >&2
     return 1
   }
-  if [[ "$agent_id" == business ]]; then
-    [[ -r "$codex_home/config.toml" ]] || {
-      echo "$agent_id Codex 配置不存在：$codex_home/config.toml" >&2
+  if [[ "$agent_id" == (business|business-x|business-max) ]]; then
+    if [[ -L "$codex_home:h" || -L "$codex_home" || "$codex_home" -ef "$HOME/.codex" ||
+          ( -n "${AGENT_SANDBOX_CODEX_HOME:-}" && "${AGENT_SANDBOX_CODEX_PROVIDER:-}" != "$agent_id" ) ]]; then
+      print -u2 -- "$agent_id 需要独立的 business home：$codex_home"
       return 1
-    }
-  else
-    [[ -r "$codex_home/$agent_id.config.toml" ]] || {
-      echo "$agent_id 模型卡未部署：$codex_home/$agent_id.config.toml（跑 scripts/sync-codex-agent.sh）" >&2
-      return 1
-    }
+    fi
+    local file interactive_login=false
+    if [[ "${2:-}" == login && -z "${AGENT_RUN_ERROR_FD:-}" && -z "${AGENT_SANDBOX_CODEX_HOME:-}" ]]; then
+      interactive_login=true
+    fi
+    local -a links
+    zmodload -F zsh/stat b:zstat || return 1
+    for file in config.toml auth.json "$agent_id.config.toml"; do
+      # Login may create a missing file, but an existing one must still be independent.
+      if [[ "$interactive_login" == true && "$file" == auth.json && ! -L "$codex_home/$file" && ! -e "$codex_home/$file" ]]; then
+        continue
+      fi
+      if [[ -L "$codex_home/$file" || ! -f "$codex_home/$file" || ! -r "$codex_home/$file" ]] ||
+         ! zstat -L -A links +nlink -- "$codex_home/$file" || (( links[1] != 1 )); then
+        print -u2 -- "$agent_id 需要独立的普通文件：$codex_home/$file（检查登录并运行 scripts/sync-codex-agent.sh）"
+        return 1
+      fi
+      if [[ "$file" == auth.json && "$interactive_login" == false && ! -s "$codex_home/$file" ]]; then
+        print -u2 -- "$agent_id 登录文件为空：$codex_home/$file，请运行 business_codex login"
+        return 1
+      fi
+    done
+    return 0
   fi
+  [[ -r "$codex_home/$agent_id.config.toml" ]] || {
+    echo "$agent_id 模型卡未部署：$codex_home/$agent_id.config.toml（跑 scripts/sync-codex-agent.sh）" >&2
+    return 1
+  }
   case "$agent_id" in
-    magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business) ;;
+    magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna) ;;
     *)
       local helper
       helper="$(_agent_tools_connection_helper)" || return 1
@@ -259,6 +283,11 @@ _codex_agent_app() (
   unsetopt xtrace verbose
   local agent_id="$1"
   shift
+
+  if [[ "$agent_id" == (business|business-x|business-max) && -n "${AGENT_SANDBOX_CODEX_HOME:-}" ]]; then
+    print -u2 -- "Business App 需要独立的 business home，不能使用 sandbox 临时配置"
+    return 1
+  fi
 
   (( $# <= 1 )) || {
     echo "${agent_id}_codex_app: 只接受一个 workspace 路径" >&2
@@ -300,26 +329,49 @@ _codex_agent_app() (
       sed 's|^model_catalog_json=".*/|model_catalog_json="|' | shasum -a 256)" || return 1
     user_data="$user_data/${digest%% *}"
   fi
-  mkdir -p "$user_data" || return 1
-
-  # The desktop app reads $CODEX_HOME/config.toml in full and has no -p card
-  # layering (we launch it via `open`, not `codex app`), so each managed app
-  # instance gets its own real composed home under its user-data dir: shared
-  # base + this agent's model card overlaid. Compose is idempotent and reruns
-  # on every launch. business keeps its own full CODEX_HOME (no composition).
-  if [[ "$agent_id" != business ]]; then
+  # Only Business high keeps its original full home and session history.
+  # Other tiers compose a complete config because the app cannot layer -p.
+  if [[ "$agent_id" == business ]]; then
+    [[ ! -L "$user_data:h" && ! -L "$user_data" ]] || {
+      print -u2 -- "Business App 数据目录不能是软链：$user_data"
+      return 1
+    }
+    mkdir -p "$user_data" || return 1
+    python3 -c '
+import sys, tomllib
+from pathlib import Path
+home = Path(sys.argv[1])
+base = tomllib.loads((home / "config.toml").read_text())
+card = tomllib.loads((home / "business.config.toml").read_text())
+sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")))
+' "$codex_home" || {
+      print -u2 -- "Business App 默认值与 high 模型卡不一致，请运行 scripts/sync-codex-agent.sh"
+      return 1
+    }
+  else
     command -v compose-codex-app-config.py >/dev/null 2>&1 || {
       echo "compose-codex-app-config.py 不在 PATH（是否忘了跑 sync-agent-tools.sh？）" >&2
       return 1
     }
     local app_home="$user_data/home"
-    mkdir -p "$app_home" || return 1
-    local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
-    if [[ "$agent_id" == magnitude ]]; then
-      compose_args+=(--magnitude-options "$magnitude_options")
+    if [[ "$agent_id" == (business-x|business-max) ]]; then
+      local composed_home
+      composed_home="$(compose-codex-app-config.py --business-tier "$agent_id")" || return 1
+      if [[ "$composed_home" != "$app_home" || -L "$app_home" ||
+            -L "$app_home/config.toml" || ! -f "$app_home/config.toml" || ! -s "$app_home/config.toml" ||
+            -L "$app_home/auth.json" || ! -f "$app_home/auth.json" || ! -s "$app_home/auth.json" ]]; then
+        print -u2 -- "$agent_id App 合成目录不匹配或配置、登录文件不完整：$app_home"
+        return 1
+      fi
+    else
+      mkdir -p "$app_home" || return 1
+      local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
+      if [[ "$agent_id" == magnitude ]]; then
+        compose_args+=(--magnitude-options "$magnitude_options")
+      fi
+      compose-codex-app-config.py "${compose_args[@]}" || return 1
+      [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
     fi
-    compose-codex-app-config.py "${compose_args[@]}" || return 1
-    [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
     codex_home="$app_home"
   fi
   open_args=(
@@ -402,7 +454,7 @@ _codex_agent_launch() (
   fi
 
   _agent_tools_scrub_credentials || return 1
-  _codex_agent_require_home "$agent_id" || return 1
+  _codex_agent_require_home "$agent_id" "${codex_args[1]:-}" || return 1
   # Compatibility aliases only; Codex owns session lookup and resume behavior.
   if (( ${#codex_args[@]} > 0 )); then
     case "${codex_args[1]}" in
@@ -416,22 +468,16 @@ _codex_agent_launch() (
     tmux select-pane -T "$title" >/dev/null 2>&1 || true
   fi
 
-  # Managed profiles select their model card with `codex -p <id>` on the shared
-  # home. `exec resume` has no -p of its own, so the flag goes right after
-  # `exec`; for the other subcommands (interactive, `resume`, `review`) it goes
-  # right after the subcommand name. business keeps the per-home switch.
-  if [[ "$agent_id" != business ]] && (( ${#codex_args[@]} > 0 )); then
-    case "${codex_args[1]}" in
-      exec|resume|review)
-        codex_args=("${codex_args[1]}" -p "$agent_id" "${(@)codex_args[2,-1]}")
-        ;;
-      *)
-        codex_args=(-p "$agent_id" "${codex_args[@]}")
-        ;;
-    esac
-  elif [[ "$agent_id" != business ]]; then
-    codex_args=(-p "$agent_id")
-  fi
+  # Select one card in the chosen account home, including on resume.
+  # `exec resume` has no -p of its own, so the flag goes right after `exec`.
+  case "${codex_args[1]:-}" in
+    exec|resume|review)
+      codex_args=("${codex_args[1]}" -p "$agent_id" "${(@)codex_args[2,-1]}")
+      ;;
+    *)
+      codex_args=(-p "$agent_id" "${codex_args[@]}")
+      ;;
+  esac
 
   if [[ "$agent_id" == magnitude ]]; then
     local magnitude_options option
@@ -475,6 +521,8 @@ gpt-6-sol-max_codex() { _codex_agent_launch gpt-6-sol-max "$@"; }
 gpt_codex()         { _codex_agent_launch gpt-6-sol "$@"; }
 gpt-6-luna_codex()  { _codex_agent_launch gpt-6-luna "$@"; }
 business_codex() { _codex_agent_launch business "$@"; }
+business-x_codex() { _codex_agent_launch business-x "$@"; }
+business-max_codex() { _codex_agent_launch business-max "$@"; }
 
 ds-flash_codex_app() { _codex_agent_app ds-flash "$@"; }
 mimo_codex_app()     { _codex_agent_app mimo "$@"; }
@@ -495,6 +543,8 @@ gpt-6-sol-x_codex_app() { _codex_agent_app gpt-6-sol-x "$@"; }
 gpt-6-sol-max_codex_app() { _codex_agent_app gpt-6-sol-max "$@"; }
 gpt-6-luna_codex_app()  { _codex_agent_app gpt-6-luna "$@"; }
 business_codex_app() { _codex_agent_app business "$@"; }
+business-x_codex_app() { _codex_agent_app business-x "$@"; }
+business-max_codex_app() { _codex_agent_app business-max "$@"; }
 
 _agy_agent_title() {
   case "$1" in

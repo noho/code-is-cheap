@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PREFLIGHT = ROOT / "scripts/sub-agent-preflight"
 BODY = "Goal\nInspect the CANARY concept and token validation.\nNon-goals\nNo dispatch.\nStop condition\nFinish setup.\n"
-CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business".replace(" ", "\n") + "\n"
+CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max".replace(" ", "\n") + "\n"
 CLAUDE_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax".replace(" ", "\n") + "\n"
 
 
@@ -86,21 +86,66 @@ class PreflightTests(unittest.TestCase):
             shutil.copyfile(ROOT / f"codex-agent/profiles/{profile}/config.toml", home / f"{profile}.config.toml")
         catalog = subprocess.run([str(runner), "--list-providers"], env=self.env, capture_output=True, text=True, check=True)
         self.assertNotIn("gpt-6-astra-xhigh", catalog.stdout.splitlines())
+        business = Path(self.env["HOME"]) / ".codex-agent/business"
+        business.mkdir(parents=True)
+        (business / "config.toml").write_text("")
+        (business / "auth.json").write_text("synthetic business")
+        for profile in ("business", "business-x", "business-max"):
+            profiles.append(profile)
+            for folder in (business, home):
+                (folder / f"{profile}.config.toml").write_text("")
         for profile in profiles:
+            selected_home = business if profile.startswith("business") else home
             with self.subTest(profile=profile):
                 self.assertEqual(catalog.stdout.splitlines().count(profile), 1)
                 result, report = self.preflight("--task", BODY, provider=profile)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(report["provider"], profile)
                 self.assertEqual(report["launcher"], f"{profile}_codex")
-                self.assertEqual(report["profile_home"], str(home))
+                self.assertEqual(report["profile_home"], str(selected_home))
                 command = shlex.split(report["command"])
                 self.assertEqual(command[command.index("--provider") + 1], profile)
-                (home / f"{profile}.config.toml").unlink()
+                (selected_home / f"{profile}.config.toml").unlink()
                 result, report = self.preflight("--task", BODY, provider=profile)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertEqual(report["command"], "")
                 self.assertIn(f"{profile}.config.toml", result.stdout)
+
+    def test_business_preflight_and_launcher_reject_shared_home_and_files(self):
+        self.env["AGENT_TOOLS_FILE"] = str(ROOT / "scripts/agent-tools.zsh")
+        (self.root / "bin/agent-endpoint.py").symlink_to(ROOT / "scripts/agent-endpoint.py")
+        (self.root / "bin/python3").symlink_to(sys.executable)
+        for case in (".codex-agent", "business", ".codex", "config.toml", "auth.json", "business-x.config.toml", "empty auth"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=self.root) as temp:
+                self.env["HOME"] = temp
+                business = Path(temp) / ".codex-agent/business"
+                business.mkdir(parents=True)
+                for name in ("config.toml", "auth.json", "business-x.config.toml"):
+                    (business / name).write_text("synthetic" if name == "auth.json" else "")
+                if case in (".codex-agent", "business"):
+                    directory = business if case == "business" else business.parent
+                    real = directory.rename(Path(temp) / "real")
+                    directory.symlink_to(real)
+                elif case == ".codex":
+                    (Path(temp) / case).symlink_to(business)
+                elif case == "empty auth":
+                    (business / "auth.json").write_bytes(b"")
+                else:
+                    (Path(temp) / "other").hardlink_to(business / case)
+                result, report = self.preflight("--task", BODY, provider="business-x")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(report["setup_status"], "fail")
+                self.assertEqual(report["command"], "")
+                self.assertIn(str(business), report["failure"])
+                launcher = subprocess.run(
+                    ["zsh", "-f", "-c", 'source "$AGENT_TOOLS_FILE"; _codex_agent_require_home business-x'],
+                    env=self.env, capture_output=True, text=True,
+                )
+                self.assertEqual(launcher.returncode, 1, launcher.stderr)
+                self.assertIn(str(business), launcher.stderr)
+                if case == "empty auth":
+                    self.assertIn("business_codex login", report["failure"])
+                    self.assertIn("business_codex login", launcher.stderr)
 
     def test_optional_envelope_setup_failure_never_prints_dispatch(self):
         wrapper = self.root / "bin/agent-sandbox"
