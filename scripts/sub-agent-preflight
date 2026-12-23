@@ -152,6 +152,8 @@ if [[ "$runtime" == codex ]]; then
         if [[ -L "$path" || ! -f "$path" || ! -r "$path" ]] ||
            ! python3 -c 'import os, sys; sys.exit(os.lstat(sys.argv[1]).st_nlink != 1)' "$path"; then
           failures+=("business 文件缺失或不独立: $path")
+        elif [[ "$file" == auth.json && ! -s "$path" ]]; then
+          failures+=("business 登录文件为空: ${path}（请运行 business_codex login）")
         fi
       done
     fi

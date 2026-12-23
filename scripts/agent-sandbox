@@ -307,8 +307,12 @@ def codex_documents(provider, denies):
         if business and path.is_symlink():
             raise ValueError(f"business requires an independent file: {path}")
         require_readable(path, denies)
-        if business and (path.stat().st_nlink != 1 or not os.access(path, os.R_OK)):
-            raise ValueError(f"business requires an independent readable file: {path}")
+        if business:
+            info = path.stat()
+            if info.st_nlink != 1 or not os.access(path, os.R_OK):
+                raise ValueError(f"business requires an independent readable file: {path}")
+            if path.name == "auth.json" and not info.st_size:
+                raise ValueError(f"empty Business auth.json: {path}, run business_codex login")
     base_doc, card_doc = (tomllib.loads(p.read_text()) for p in (base, card))
     return source, {**base_doc, **card_doc}
 

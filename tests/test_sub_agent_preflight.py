@@ -115,19 +115,21 @@ class PreflightTests(unittest.TestCase):
         self.env["AGENT_TOOLS_FILE"] = str(ROOT / "scripts/agent-tools.zsh")
         (self.root / "bin/agent-endpoint.py").symlink_to(ROOT / "scripts/agent-endpoint.py")
         (self.root / "bin/python3").symlink_to(sys.executable)
-        for case in (".codex-agent", "business", ".codex", "config.toml", "auth.json", "business-x.config.toml"):
+        for case in (".codex-agent", "business", ".codex", "config.toml", "auth.json", "business-x.config.toml", "empty auth"):
             with self.subTest(case=case), tempfile.TemporaryDirectory(dir=self.root) as temp:
                 self.env["HOME"] = temp
                 business = Path(temp) / ".codex-agent/business"
                 business.mkdir(parents=True)
                 for name in ("config.toml", "auth.json", "business-x.config.toml"):
-                    (business / name).write_text("")
+                    (business / name).write_text("synthetic" if name == "auth.json" else "")
                 if case in (".codex-agent", "business"):
                     directory = business if case == "business" else business.parent
                     real = directory.rename(Path(temp) / "real")
                     directory.symlink_to(real)
                 elif case == ".codex":
                     (Path(temp) / case).symlink_to(business)
+                elif case == "empty auth":
+                    (business / "auth.json").write_bytes(b"")
                 else:
                     (Path(temp) / "other").hardlink_to(business / case)
                 result, report = self.preflight("--task", BODY, provider="business-x")
@@ -141,6 +143,9 @@ class PreflightTests(unittest.TestCase):
                 )
                 self.assertEqual(launcher.returncode, 1, launcher.stderr)
                 self.assertIn(str(business), launcher.stderr)
+                if case == "empty auth":
+                    self.assertIn("business_codex login", report["failure"])
+                    self.assertIn("business_codex login", launcher.stderr)
 
     def test_optional_envelope_setup_failure_never_prints_dispatch(self):
         wrapper = self.root / "bin/agent-sandbox"

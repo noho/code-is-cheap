@@ -1564,7 +1564,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
             self.assertFalse(self.selection.exists())
             auth.unlink()
 
-    def test_business_first_login_allows_only_missing_auth(self):
+    def test_business_login_allows_missing_or_empty_independent_auth(self):
         self.stage_subscription_profiles()
         business = self.stage_business_profiles()
         auth = business / "auth.json"
@@ -1583,7 +1583,16 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
         self.assertEqual(native["sqlite"], str(business))
         self.selection.unlink()
         self.assertEqual(self.run_runner("codex", provider="business").returncode, 2)
-        for target in (personal, personal.with_name("absent")):
+        auth.touch()
+        done = login()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(self.selection.read_text()), native)
+        self.selection.unlink()
+        empty = auth.rename(self.home / "empty")
+        auth.hardlink_to(empty)
+        self.assertNotEqual(login().returncode, 0)
+        auth.unlink()
+        for target in (personal, personal.with_name("absent"), empty):
             auth.symlink_to(target)
             self.assertNotEqual(login().returncode, 0)
             auth.unlink()
@@ -1614,6 +1623,56 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
             'function /usr/bin/open() { print -rl -- "$@" > "$APP_OPEN_CAPTURE"; }; ' + launch + ' "$2"',
             "_", str(self.launchers), str(self.home)], capture_output=True, text=True,
             env=self.env | {"APP_OPEN_CAPTURE": str(self.capture)} | env)
+
+    def test_business_empty_auth_stops_cli_runner_and_high_app(self):
+        business = self.stage_business_app()
+        (business / "auth.json").write_bytes(b"")
+        for provider, _, _ in BUSINESS_PROFILES:
+            with self.subTest(provider=provider):
+                cli = subprocess.run(["zsh", "-f", "-c", 'source "$1"; "$2"', "_",
+                    str(self.launchers), f"{provider}_codex"], env=self.env, capture_output=True, text=True)
+                self.assertEqual(cli.returncode, 1, cli.stderr)
+                self.assertIn("business_codex login", cli.stderr)
+                runner = self.run_runner("codex", provider=provider)
+                self.assertEqual(runner.returncode, 2, runner.stderr)
+                self.assertIn("not executed", runner.stderr)
+                self.assertFalse(self.selection.exists())
+        done = self.run_business_app("business_codex app")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("business_codex login", done.stderr)
+        self.assertFalse(self.capture.exists())
+
+    def test_business_app_checks_composed_home_and_files_before_open(self):
+        self.stage_business_app()
+        composer = self.bins / "compose-codex-app-config.py"
+        outside = self.home / "config.toml"
+        done = subprocess.run([str(composer), "--business-tier", "business-x", "--out", str(outside)],
+                              env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertFalse(outside.exists())
+        self.assertFalse(self.app_data.exists())
+        composer.write_text('#!/bin/sh\nprintf "%s\\n" "$REPORTED_HOME"\n')
+        for tier in ("business-x", "business-max"):
+            home = self.app_data / tier / "home"
+            home.mkdir(parents=True)
+            files = (home / "config.toml", home / "auth.json")
+            for path in files:
+                path.write_text("stale")
+            # Even a complete old home must not mask a successful compose elsewhere.
+            done = self.run_business_app(f"{tier}_codex_app", REPORTED_HOME=str(home.parent / "other"))
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertFalse(self.capture.exists())
+            for path in files:
+                for state in ("missing", "empty"):
+                    with self.subTest(path=path, state=state):
+                        if state == "missing":
+                            path.unlink()
+                        else:
+                            path.write_bytes(b"")
+                        done = self.run_business_app(f"{tier}_codex_app", REPORTED_HOME=str(home))
+                        self.assertEqual(done.returncode, 1, done.stderr)
+                        self.assertFalse(self.capture.exists())
+                        path.write_text("stale")
 
     def test_business_app_both_forms_preserve_high_and_isolate_tier_logins(self):
         business = self.stage_business_app()

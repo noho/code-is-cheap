@@ -240,18 +240,24 @@ _codex_agent_require_home() {
       print -u2 -- "$agent_id 需要独立的 business home：$codex_home"
       return 1
     fi
-    local file
+    local file interactive_login=false
+    if [[ "${2:-}" == login && -z "${AGENT_RUN_ERROR_FD:-}" && -z "${AGENT_SANDBOX_CODEX_HOME:-}" ]]; then
+      interactive_login=true
+    fi
     local -a links
     zmodload -F zsh/stat b:zstat || return 1
     for file in config.toml auth.json "$agent_id.config.toml"; do
-      # Only an explicit interactive login can bootstrap a missing auth file.
-      if [[ "${2:-}" == login && "$file" == auth.json && -z "${AGENT_RUN_ERROR_FD:-}" &&
-            -z "${AGENT_SANDBOX_CODEX_HOME:-}" && ! -L "$codex_home/$file" && ! -e "$codex_home/$file" ]]; then
+      # Login may create a missing file, but an existing one must still be independent.
+      if [[ "$interactive_login" == true && "$file" == auth.json && ! -L "$codex_home/$file" && ! -e "$codex_home/$file" ]]; then
         continue
       fi
       if [[ -L "$codex_home/$file" || ! -f "$codex_home/$file" || ! -r "$codex_home/$file" ]] ||
          ! zstat -L -A links +nlink -- "$codex_home/$file" || (( links[1] != 1 )); then
         print -u2 -- "$agent_id 需要独立的普通文件：$codex_home/$file（检查登录并运行 scripts/sync-codex-agent.sh）"
+        return 1
+      fi
+      if [[ "$file" == auth.json && "$interactive_login" == false && ! -s "$codex_home/$file" ]]; then
+        print -u2 -- "$agent_id 登录文件为空：$codex_home/$file，请运行 business_codex login"
         return 1
       fi
     done
@@ -349,7 +355,14 @@ sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")
     }
     local app_home="$user_data/home"
     if [[ "$agent_id" == (business-x|business-max) ]]; then
-      compose-codex-app-config.py --business-tier "$agent_id" || return 1
+      local composed_home
+      composed_home="$(compose-codex-app-config.py --business-tier "$agent_id")" || return 1
+      if [[ "$composed_home" != "$app_home" || -L "$app_home" ||
+            -L "$app_home/config.toml" || ! -f "$app_home/config.toml" || ! -s "$app_home/config.toml" ||
+            -L "$app_home/auth.json" || ! -f "$app_home/auth.json" || ! -s "$app_home/auth.json" ]]; then
+        print -u2 -- "$agent_id App 合成目录不匹配或配置、登录文件不完整：$app_home"
+        return 1
+      fi
     else
       mkdir -p "$app_home" || return 1
       local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")

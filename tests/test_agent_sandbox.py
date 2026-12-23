@@ -660,7 +660,8 @@ class CodexCATests(unittest.TestCase):
             self.prepare(env, route='http://example.com/v1')
         self.assertEqual(env, before)
 
-    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, magnitude=False):
+    def run_main(self, env, *, check, runtime='codex', denies=(), route='https://example.com/v1', subscription=None, magnitude=False,
+                 subscription_auth='{"synthetic":"subscription-login"}\n'):
         home = self.root/'home'; config = home/'.codex'; config.mkdir(parents=True, exist_ok=True)
         (config/'config.toml').write_text('model = "synthetic-model"\nmodel_provider = "mock"\n[model_providers.mock]\nname = "mock"\nbase_url = "'+route+'"\nrequires_openai_auth = false\n')
         (config/'gpt-6-sol.config.toml').write_text('')
@@ -678,7 +679,7 @@ class CodexCATests(unittest.TestCase):
             (config/'config.toml').write_text('model = "gpt-6.1-sol"\nmodel_reasoning_effort = "medium"\nsandbox_mode = "workspace-write"\n')
             shutil.copyfile(ROOT/f'codex-agent/profiles/{profile}/config.toml', config/f'{provider}.config.toml')
             auth = config/'auth.json'
-            auth.write_text('{"synthetic":"subscription-login"}\n'); auth.chmod(0o600)
+            auth.write_text(subscription_auth); auth.chmod(0o600)
         listing = self.root/'list.json'; listing.write_text(json.dumps(list(map(str, denies or [self.root/'secret']))))
         (self.root/'secret').write_text('synthetic denied input')
         runner = self.root/(runtime+'-agent-run'); runner.write_text('synthetic runner')
@@ -837,6 +838,17 @@ class CodexCATests(unittest.TestCase):
         self.assertNotIn("setup_status=ok", out)
         self.assertIn(str(auth), err)
         execute.assert_not_called()
+
+    def test_business_empty_auth_stops_check_and_launch(self):
+        for check in (True, False):
+            with self.subTest(check=check):
+                code, out, err, execute = self.run_main({"CODEX_CA_CERTIFICATE": str(self.ca)},
+                    check=check, subscription="business-max", subscription_auth="")
+                self.assertEqual(code, 1, err)
+                self.assertIn("business_codex login", err)
+                self.assertNotIn("setup_status=ok", out)
+                execute.assert_not_called()
+                self.assertFalse(list(self.root.glob("agent-sandbox.*")))
 
     def test_business_shared_home_and_files_stop_check_and_launch(self):
         home = self.root / "home"

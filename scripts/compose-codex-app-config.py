@@ -146,7 +146,7 @@ def publish_private(directory: int, name: str, data: bytes, *, replace: bool) ->
             os.unlink(tmp, dir_fd=directory)
 
 
-def compose_business(tier: str) -> None:
+def compose_business(tier: str) -> Path:
     # Pin each directory before touching the next component, including on first use.
     with ExitStack() as stack:
         def directory(parent: int | None, name: str, *, create: bool = False) -> int:
@@ -159,14 +159,17 @@ def compose_business(tier: str) -> None:
             stack.callback(os.close, fd)
             return fd
 
-        root = directory(None, str(Path.home() / ".codex-agent"))
+        root_path = Path.home() / ".codex-agent"
+        root = directory(None, str(root_path))
         source = directory(root, "business")
         shared = read_private(source, "config.toml").decode()
         card_name = f"{tier}.config.toml"
         card = read_private(source, card_name).decode()
+        app_home = root_path
         app = root
         for component in ("app-data", tier, "home"):
             app = directory(app, component, create=True)
+            app_home /= component
         try:
             base = read_private(app, "config.toml").decode()
         except FileNotFoundError:
@@ -186,6 +189,7 @@ def compose_business(tier: str) -> None:
             auth = read_private(source, "auth.json")
             publish_private(app, "auth.json", auth, replace=False)
         publish_private(app, "config.toml", text.encode(), replace=True)
+        return app_home
 
 
 def main() -> int:
@@ -201,7 +205,7 @@ def main() -> int:
         if any((args.base, args.card, args.out, args.magnitude_options)):
             ap.error("--business-tier uses fixed Business paths and its own model card")
         try:
-            compose_business(args.business_tier)
+            print(compose_business(args.business_tier))
         except (OSError, ValueError) as exc:
             ap.error(f"{args.business_tier}: {exc}")
         return 0
