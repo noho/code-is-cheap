@@ -15,12 +15,12 @@
     "glm": {
       "codex": {
         "base_url": "https://open.bigmodel.cn/api/v1",
-        "upstream_model": "glm-5.3",
+        "upstream_model": "glm-5.4",
         "api_key": ""
       },
       "claude": {
         "base_url": "https://open.bigmodel.cn/api/anthropic",
-        "upstream_model": "glm-5.3",
+        "upstream_model": "glm-5.4",
         "api_key": ""
       }
     },
@@ -87,12 +87,12 @@
     "qwen": {
       "codex": {
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "upstream_model": "qwen3.8-max",
+        "upstream_model": "qwen4-max",
         "api_key": ""
       },
       "claude": {
         "base_url": "https://dashscope.aliyuncs.com/apps/anthropic",
-        "upstream_model": "qwen3.8-max[1m]",
+        "upstream_model": "qwen4-max[1m]",
         "api_key": ""
       }
     },
@@ -129,6 +129,42 @@
       "claude": {
         "base_url": "https://api.minimax.cn/anthropic",
         "upstream_model": "MiniMax-M4[1m]",
+        "api_key": ""
+      }
+    },
+    "minimax-flash": {
+      "codex": {
+        "base_url": "https://api.minimax.cn/v1",
+        "upstream_model": "MiniMax-M3.1-Flash",
+        "api_key": ""
+      },
+      "claude": {
+        "base_url": "https://api.minimax.cn/anthropic",
+        "upstream_model": "MiniMax-M3.1-Flash[1m]",
+        "api_key": ""
+      }
+    },
+    "qwen-flash": {
+      "codex": {
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "upstream_model": "qwen3.8-flash",
+        "api_key": ""
+      },
+      "claude": {
+        "base_url": "https://dashscope.aliyuncs.com/apps/anthropic",
+        "upstream_model": "qwen3.8-flash[1m]",
+        "api_key": ""
+      }
+    },
+    "hy-flash": {
+      "codex": {
+        "base_url": "https://tokenhub.tencentmaas.com/v1",
+        "upstream_model": "hy4-flash",
+        "api_key": ""
+      },
+      "claude": {
+        "base_url": "https://tokenhub.tencentmaas.com",
+        "upstream_model": "hy4-flash",
         "api_key": ""
       }
     }

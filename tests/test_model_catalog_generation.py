@@ -111,61 +111,78 @@ class OfficialAssemblyTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(module, 'CATALOG_DIR', self.home / 'model-catalogs').start()
 
-    def test_hy_authored_contract_and_guardian_independence(self):
-        with patch.object(module, 'official_source', side_effect=AssertionError('official borrowing forbidden')), \
-             patch.object(module, 'session_entry', side_effect=AssertionError('native donor forbidden')):
-            output = module.assemble(NATIVE, 'hy', self.home)
-        session, guardian = output['models']
-        self.assertEqual(session['slug'], 'hy4')
-        self.assertEqual(session['default_reasoning_level'], 'high')
-        self.assertEqual([x['effort'] for x in session['supported_reasoning_levels']], ['high'])
-        self.assertEqual(session['input_modalities'], ['text'])
-        self.assertFalse(session['supports_search_tool'])
-        self.assertFalse(session['use_responses_lite'])
-        self.assertEqual(session['context_window'], 1048576)
-        self.assertIn('Repository-authored', session['description'])
-        self.assertNotEqual(session['base_instructions'], NATIVE['models'][1]['base_instructions'])
-        self.assertEqual(guardian, NATIVE['models'][0] | {'tool_mode':'direct','use_responses_lite':False})
-        card = self.home / 'hy.config.toml'
-        original = card.read_text()
-        for old, new in [('"high"','"max"'), ('1048576','64000'), ('786432','48000'), ('hy4','wrong')]:
-            card.write_text(original.replace(old,new))
-            with self.assertRaisesRegex(ValueError, 'Hy runtime contract'):
-                module.assemble(NATIVE,'hy',self.home)
-        card.write_text(original)
+    def test_hy_authored_contracts_and_guardian_independence(self):
+        for profile, model, provider in (
+            ('hy', 'hy4', 'hy'),
+            ('hy-flash', 'hy4-flash', 'hy_flash'),
+        ):
+            with self.subTest(profile=profile):
+                with patch.object(module, 'official_source', side_effect=AssertionError('official borrowing forbidden')), \
+                     patch.object(module, 'session_entry', side_effect=AssertionError('native donor forbidden')):
+                    output = module.assemble(NATIVE, profile, self.home)
+                session, guardian = output['models']
+                self.assertEqual(session['slug'], model)
+                self.assertEqual(session['default_reasoning_level'], 'high')
+                self.assertEqual([x['effort'] for x in session['supported_reasoning_levels']], ['high'])
+                self.assertEqual(session['input_modalities'], ['text'])
+                self.assertFalse(session['supports_search_tool'])
+                self.assertFalse(session['use_responses_lite'])
+                self.assertEqual(session['context_window'], 1048576)
+                self.assertIn('Repository-authored', session['description'])
+                self.assertNotEqual(session['base_instructions'], NATIVE['models'][1]['base_instructions'])
+                self.assertEqual(guardian, NATIVE['models'][0] | {'tool_mode':'direct','use_responses_lite':False})
+                card = self.home / f'{profile}.config.toml'
+                self.assertEqual(tomllib.loads(card.read_text())['model_provider'], provider)
+                original = card.read_text()
+                for old, new in [('"high"','"max"'), ('1048576','64000'), ('786432','48000'), (model,'wrong')]:
+                    card.write_text(original.replace(old,new))
+                    with self.assertRaisesRegex(ValueError, 'Hy runtime contract'):
+                        module.assemble(NATIVE, profile, self.home)
+                card.write_text(original)
 
-    def test_minimax_authored_contract_and_guardian_independence(self):
-        with patch.object(module, 'official_source', side_effect=AssertionError('official borrowing forbidden')), \
-             patch.object(module, 'session_entry', side_effect=AssertionError('native donor forbidden')):
-            output = module.assemble(NATIVE, 'minimax', self.home)
-        session, guardian = output['models']
-        self.assertEqual(session['slug'], 'MiniMax-M4')
-        self.assertEqual(session['default_reasoning_level'], 'max')
-        self.assertEqual([x['effort'] for x in session['supported_reasoning_levels']],
-                         ['low', 'medium', 'high', 'xhigh', 'max'])
-        self.assertNotIn('none', [x['effort'] for x in session['supported_reasoning_levels']])
-        self.assertTrue(session['supports_reasoning_summaries'])
-        self.assertTrue(session['supports_parallel_tool_calls'])
-        self.assertEqual(session['apply_patch_tool_type'], 'freeform')
-        self.assertEqual(session['shell_type'], 'shell_command')
-        self.assertEqual(session['input_modalities'], ['text', 'image'])
-        self.assertEqual(session['context_window'], 524288)
-        self.assertEqual(session['max_context_window'], 524288)
-        self.assertEqual(session['effective_context_window_percent'], 95)
-        self.assertFalse(session['use_responses_lite'])
-        self.assertIn('Repository-authored', session['description'])
-        self.assertNotEqual(session['base_instructions'], NATIVE['models'][1]['base_instructions'])
-        self.assertEqual(guardian, NATIVE['models'][0] | {'tool_mode':'direct','use_responses_lite':False})
-        card = self.home / 'minimax.config.toml'
-        original = card.read_text()
-        for old, new in [('"max"','"high"'), ('524288','64000'), ('393216','48000'), ('MiniMax-M4','wrong')]:
-            card.write_text(original.replace(old,new))
-            with self.assertRaisesRegex(ValueError, 'MiniMax runtime contract'):
-                module.assemble(NATIVE,'minimax',self.home)
-        card.write_text(original)
+    def test_minimax_authored_contracts_and_guardian_independence(self):
+        for profile, model, provider in (
+            ('minimax', 'MiniMax-M4', 'minimax'),
+            ('minimax-flash', 'MiniMax-M3.1-Flash', 'minimax_flash'),
+        ):
+            with self.subTest(profile=profile):
+                with patch.object(module, 'official_source', side_effect=AssertionError('official borrowing forbidden')), \
+                     patch.object(module, 'session_entry', side_effect=AssertionError('native donor forbidden')):
+                    output = module.assemble(NATIVE, profile, self.home)
+                session, guardian = output['models']
+                self.assertEqual(session['slug'], model)
+                self.assertEqual(session['default_reasoning_level'], 'max')
+                self.assertEqual([x['effort'] for x in session['supported_reasoning_levels']],
+                                 ['low', 'medium', 'high', 'xhigh', 'max'])
+                self.assertNotIn('none', [x['effort'] for x in session['supported_reasoning_levels']])
+                self.assertTrue(session['supports_reasoning_summaries'])
+                self.assertTrue(session['supports_parallel_tool_calls'])
+                self.assertEqual(session['apply_patch_tool_type'], 'freeform')
+                self.assertEqual(session['shell_type'], 'shell_command')
+                self.assertEqual(session['input_modalities'], ['text', 'image'])
+                self.assertEqual(session['context_window'], 524288)
+                self.assertEqual(session['max_context_window'], 524288)
+                self.assertEqual(session['effective_context_window_percent'], 95)
+                self.assertFalse(session['use_responses_lite'])
+                self.assertIn('Repository-authored', session['description'])
+                self.assertNotEqual(session['base_instructions'], NATIVE['models'][1]['base_instructions'])
+                self.assertEqual(guardian, NATIVE['models'][0] | {'tool_mode':'direct','use_responses_lite':False})
+                card = self.home / f'{profile}.config.toml'
+                self.assertEqual(tomllib.loads(card.read_text())['model_provider'], provider)
+                original = card.read_text()
+                for old, new in [('"max"','"high"'), ('524288','64000'), ('393216','48000'), (model,'wrong')]:
+                    card.write_text(original.replace(old,new))
+                    with self.assertRaisesRegex(ValueError, 'MiniMax runtime contract'):
+                        module.assemble(NATIVE, profile, self.home)
+                card.write_text(original)
 
-    def test_tracked_snapshots_and_all_eight_complete_mappings(self):
+    def test_tracked_snapshots_and_all_official_mappings(self):
         self.assertEqual(module.SOURCE_HASHES, HASHES)
+        self.assertEqual(module.OFFICIAL['glm'], ('glm', 'glm-5.3', 'glm-5.4'))
+        self.assertEqual(module.OFFICIAL['glm-flash'], ('glm', 'glm-5.3', 'glm-5.3-flash'))
+        self.assertEqual(module.OFFICIAL['qwen'], ('qwen', 'qwen3.8-max', 'qwen4-max'))
+        self.assertEqual(module.OFFICIAL['qwen-flash'], ('qwen', 'qwen3.8-flash', 'qwen3.8-flash'))
+        self.assertEqual(len(module.OFFICIAL), 9)
         with patch.object(module, 'session_entry', side_effect=AssertionError('cloud donor forbidden')):
             for profile, (family, donor_slug, selected_slug) in module.OFFICIAL.items():
                 with self.subTest(profile=profile):
@@ -173,17 +190,23 @@ class OfficialAssemblyTests(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(raw).hexdigest(), HASHES[family])
                     source = json.loads(raw)
                     output = module.assemble(NATIVE, profile, self.home)
-                    extra = 2 if profile == 'glm-flash' else 1
+                    derived = selected_slug != donor_slug
+                    extra = 2 if derived else 1
+                    self.assertEqual(len(output['models']), len(source['models']) + extra)
                     self.assertEqual(output['models'][:-extra], source['models'])
                     self.assertEqual({k:v for k,v in output.items() if k != 'models'},
                                      {k:v for k,v in source.items() if k != 'models'})
                     selected = next(m for m in output['models'] if m['slug'] == selected_slug)
                     donor = next(m for m in source['models'] if m['slug'] == donor_slug)
-                    if profile == 'glm-flash':
+                    if derived:
+                        self.assertNotIn(selected_slug, [m['slug'] for m in source['models']])
                         self.assertEqual({k:v for k,v in selected.items() if k not in ('slug','display_name','description')},
                                          {k:v for k,v in donor.items() if k not in ('slug','display_name','description')})
-                        self.assertIn('derived', selected['display_name'])
-                        self.assertIn('User-authorized', selected['description'])
+                        self.assertIn(f'derived from official {donor_slug}', selected['display_name'])
+                        self.assertEqual(
+                            selected['description'],
+                            f'User-authorized derivation of official {donor_slug} for {selected_slug}.',
+                        )
                     else:
                         self.assertEqual(selected, donor)
                     guardian = output['models'][-1]
@@ -191,7 +214,7 @@ class OfficialAssemblyTests(unittest.TestCase):
                                      {k:v for k,v in NATIVE['models'][0].items() if k not in ('tool_mode','use_responses_lite')})
                     self.assertEqual(guardian['tool_mode'], 'code_mode_only' if family == 'mimo' else 'direct')
                     self.assertEqual(guardian['use_responses_lite'], family == 'mimo')
-                    if profile == 'qwen':
+                    if profile in {'qwen', 'qwen-flash'}:
                         self.assertNotIn('max_context_window', selected)
                         self.assertEqual(selected['shell_type'], 'default')
                     if profile == 'kimi':
@@ -276,8 +299,9 @@ class OfficialAssemblyTests(unittest.TestCase):
     def test_dry_run_native_validation_no_output_writes(self):
         output = self.home / 'not-created'
         with patch.object(module, 'native_models', return_value={}) as parser:
-            self.assertEqual(module.write_targets(NATIVE,['kimi','mimo','qwen'],True,self.home,output),3)
-        self.assertEqual(parser.call_count,3)
+            profiles = ['kimi', 'mimo', 'qwen', 'qwen-flash', 'hy-flash', 'minimax-flash']
+            self.assertEqual(module.write_targets(NATIVE, profiles, True, self.home, output), len(profiles))
+        self.assertEqual(parser.call_count, len(profiles))
         self.assertFalse(output.exists())
 
 
@@ -540,7 +564,7 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertFalse((self.home / f'model-catalogs/{profile}.json').exists())
         self.assertEqual({p.stem for p in (self.home/'model-catalogs').glob('*.json')}, set(module.DEFAULT_PROFILES))
-        self.assertEqual(len(module.DEFAULT_PROFILES), 11)
+        self.assertEqual(len(module.DEFAULT_PROFILES), 14)
         all_files={p:p.read_bytes() for p in self.home.rglob('*') if p.is_file()}
         second=self.run_sync(); self.assertEqual(second.returncode,0,second.stderr)
         self.assertEqual(business_config.read_bytes(), business_bytes)

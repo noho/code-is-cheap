@@ -44,6 +44,22 @@ class ProviderRegistryTests(unittest.TestCase):
         self.assertNotEqual(providers["mimo"]["base_url"], providers["mimo_flash"]["base_url"])
         self.assertNotEqual(providers["glm"]["base_url"], providers["glm_flash"]["base_url"])
 
+    def test_registry_and_shim_route_ports_are_unique_and_contiguous(self) -> None:
+        providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
+        routes = json.loads((ROOT / "codex-agent/shim-routes.json").read_text())["routes"]
+        expected = list(range(8788, 8801))
+        registry_ports = [
+            urlsplit(provider["base_url"]).port
+            for provider_id, provider in providers.items()
+            if provider_id != "magnitude"
+        ]
+        route_ports = [route["port"] for route in routes]
+        self.assertEqual(len(providers), 14)
+        self.assertEqual(len(registry_ports), len(set(registry_ports)))
+        self.assertEqual(sorted(registry_ports), expected)
+        self.assertEqual(len(route_ports), len(set(route_ports)))
+        self.assertEqual(sorted(route_ports), expected)
+
     def test_minimax_profile_registry_route_and_compact_contract(self) -> None:
         card = tomllib.loads((ROOT / "codex-agent/profiles/minimax/config.toml").read_text())
         providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
@@ -77,6 +93,160 @@ class ProviderRegistryTests(unittest.TestCase):
                 check=True, capture_output=True, text=True,
             )
             self.assertEqual(done.stdout.strip(), "524288")
+
+    def test_flash_profiles_registry_routes_and_compact_contracts(self) -> None:
+        providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
+        routes = {
+            route["endpoint_id"]: route
+            for route in json.loads((ROOT / "codex-agent/shim-routes.json").read_text())["routes"]
+        }
+        default_flags = {
+            "agent_message_fix": True,
+            "id_fix": False,
+            "json_fmt_fix": False,
+            "drop_tools_item": False,
+            "native_agent_request_flatten": False,
+            "native_agent_response_restore": False,
+        }
+        cases = (
+            (
+                "minimax-flash", "minimax_flash", "MiniMax-M3.1-Flash", "max",
+                524288, 393216, 8798, "/v1", default_flags, "524288",
+                "ClaudeAgent-MiniMax-Flash", "CodexAgent-MiniMax-Flash",
+            ),
+            (
+                "qwen-flash", "qwen_flash", "qwen3.8-flash", "max",
+                983616, 737712, 8799, "/compatible-mode/v1",
+                default_flags | {"id_fix": True}, "737712",
+                "ClaudeAgent-Qwen-Flash", "CodexAgent-Qwen-Flash",
+            ),
+            (
+                "hy-flash", "hy_flash", "hy4-flash", "high",
+                1048576, 786432, 8800, "/v1", default_flags, "786432",
+                "ClaudeAgent-HY-Flash", "CodexAgent-HY-Flash",
+            ),
+        )
+        for (
+            profile, provider_id, model, effort, context, compact, port, prefix,
+            flags, claude_compact, claude_title, codex_title,
+        ) in cases:
+            with self.subTest(profile=profile):
+                card = tomllib.loads(
+                    (ROOT / f"codex-agent/profiles/{profile}/config.toml").read_text()
+                )
+                self.assertEqual(
+                    card,
+                    {
+                        "model": model,
+                        "model_provider": provider_id,
+                        "model_reasoning_effort": effort,
+                        "model_context_window": context,
+                        "model_auto_compact_token_limit": compact,
+                        "model_catalog_json": f"@HOME@/.codex/model-catalogs/{profile}.json",
+                        "web_search": "disabled",
+                    },
+                )
+                self.assertEqual(providers[provider_id]["base_url"], f"http://127.0.0.1:{port}{prefix}")
+                route = routes[profile]
+                self.assertEqual(
+                    (route["port"], route["to"], route["request_prefix"], route["endpoint_id"]),
+                    (port, model, prefix, profile),
+                )
+                self.assertEqual(
+                    {key: route[key] for key in flags},
+                    flags,
+                )
+                if shutil.which("zsh"):
+                    done = subprocess.run(
+                        [
+                            "zsh", "-fc",
+                            'source "$1"; '
+                            '(( $+functions[$2] && $+functions[$3] && $+functions[$4] )) || exit 1; '
+                            '_claude_agent_title "$5"; _codex_agent_title "$5"',
+                            "_", str(ROOT / "scripts/agent-tools.zsh"),
+                            f"{profile}_claude", f"{profile}_codex", f"{profile}_codex_app",
+                            profile,
+                        ],
+                        check=True, capture_output=True, text=True,
+                    )
+                    self.assertEqual(done.stdout.splitlines(), [claude_title, codex_title])
+                    compact_done = subprocess.run(
+                        [
+                            "zsh", "-fc",
+                            'source "$1"; _claude_agent_compact_window "$2"',
+                            "_", str(ROOT / "scripts/agent-tools.zsh"), profile,
+                        ],
+                        check=True, capture_output=True, text=True,
+                    )
+                    self.assertEqual(compact_done.stdout.strip(), claude_compact)
+                    max_context = subprocess.run(
+                        [
+                            "zsh", "-fc",
+                            'source "$1"; _claude_agent_max_context "$2"',
+                            "_", str(ROOT / "scripts/agent-tools.zsh"), profile,
+                        ],
+                        check=True, capture_output=True, text=True,
+                    )
+                    self.assertEqual(max_context.stdout.strip(), "")
+
+    def test_claude_compact_windows_match_provider_contracts(self) -> None:
+        if not shutil.which("zsh"):
+            self.skipTest("zsh is required")
+        expected = {
+            "ds-flash": "786432",
+            "glm": "786432",
+            "glm-flash": "786432",
+            "hy": "786432",
+            "hy-flash": "786432",
+            "kimi": "786432",
+            "magnitude": "229376",
+            "mimo": "786432",
+            "mimo-fast": "786432",
+            "mimo-flash": "786432",
+            "minimax": "524288",
+            "minimax-flash": "524288",
+            "qwen": "737712",
+            "qwen-flash": "737712",
+        }
+        script = (
+            'source "$1"; shift; '
+            'for provider in "$@"; do '
+            'print -r -- "$provider=$(_claude_agent_compact_window "$provider")"; '
+            'done'
+        )
+        done = subprocess.run(
+            [
+                "zsh", "-fc", script, "_", str(ROOT / "scripts/agent-tools.zsh"),
+                *expected,
+            ],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertEqual(
+            done.stdout.splitlines(),
+            [f"{provider}={window}" for provider, window in expected.items()],
+        )
+
+    def test_upgraded_glm_and_qwen_models_flow_to_cards_and_routes(self) -> None:
+        providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
+        routes = {
+            route["endpoint_id"]: route
+            for route in json.loads((ROOT / "codex-agent/shim-routes.json").read_text())["routes"]
+        }
+        for profile, provider_id, model, port, prefix in (
+            ("glm", "glm", "glm-5.4", 8789, "/api/v1"),
+            ("glm-flash", "glm_flash", "glm-5.3-flash", 8795, "/api/v1"),
+            ("qwen", "qwen", "qwen4-max", 8792, "/compatible-mode/v1"),
+        ):
+            with self.subTest(profile=profile):
+                card = tomllib.loads(
+                    (ROOT / f"codex-agent/profiles/{profile}/config.toml").read_text()
+                )
+                self.assertEqual((card["model"], card["model_provider"]), (model, provider_id))
+                self.assertEqual(providers[provider_id]["base_url"], f"http://127.0.0.1:{port}{prefix}")
+                self.assertEqual(
+                    (routes[profile]["port"], routes[profile]["to"], routes[profile]["request_prefix"]),
+                    (port, model, prefix),
+                )
 
     def test_registry_matches_shim_routes_without_client_credentials(self) -> None:
         providers = tomllib.loads(REGISTRY.read_text())["model_providers"]

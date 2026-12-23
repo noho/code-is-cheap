@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PREFLIGHT = ROOT / "scripts/sub-agent-preflight"
 BODY = "Goal\nInspect the CANARY concept and token validation.\nNon-goals\nNo dispatch.\nStop condition\nFinish setup.\n"
-CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max".replace(" ", "\n") + "\n"
-CLAUDE_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash magnitude hy minimax".replace(" ", "\n") + "\n"
+CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max".replace(" ", "\n") + "\n"
+CLAUDE_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash magnitude hy hy-flash minimax minimax-flash".replace(" ", "\n") + "\n"
 
 
 class PreflightTests(unittest.TestCase):
@@ -71,6 +71,21 @@ class PreflightTests(unittest.TestCase):
         )
         report = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
         return result, report
+
+    def test_runner_provider_catalogs_match_contract_constants(self):
+        for name, expected in (
+            ("codex-agent-run", CODEX_PROVIDERS),
+            ("claude-agent-run", CLAUDE_PROVIDERS),
+        ):
+            with self.subTest(runner=name):
+                result = subprocess.run(
+                    [str(ROOT / "scripts" / name), "--list-providers"],
+                    env=self.env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+                providers = result.stdout.splitlines()
+                self.assertEqual(len(providers), len(set(providers)))
 
     def test_real_subscription_discovery_and_missing_selected_cards(self):
         runner = self.root / "bin/codex-agent-run"

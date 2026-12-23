@@ -15,13 +15,13 @@ readonly DEFAULT_AGENT_TOOLS_FILE="$HOME/.config/zsh/agent-tools.zsh"
 usage() {
   cat <<'EOF'
 Usage:
-  codex-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|kimi|glm|glm-flash|hy|minimax|magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business|business-x|business-max> [options] --prompt <text>
+  codex-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|qwen-flash|kimi|glm|glm-flash|hy|hy-flash|minimax|minimax-flash|magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business|business-x|business-max> [options] --prompt <text>
   codex-agent-run --provider <provider> [options] --prompt-file <path>
   printf '%s' '<prompt>' | codex-agent-run --provider <provider> [options]
 
 Required:
-  --provider <name>          Codex profile: ds-flash, mimo, mimo-fast, mimo-flash, qwen, kimi,
-                             glm, glm-flash, hy (alias hunyuan), minimax, magnitude, gpt-6-astra, gpt-6-astra-x, gpt-6-astra-max, gpt-6-sol, gpt-6-sol-x, gpt-6-sol-max, gpt-6-luna,
+  --provider <name>          Codex profile: ds-flash, mimo, mimo-fast, mimo-flash, qwen, qwen-flash, kimi,
+                             glm, glm-flash, hy (alias hunyuan), hy-flash, minimax, minimax-flash, magnitude, gpt-6-astra, gpt-6-astra-x, gpt-6-astra-max, gpt-6-sol, gpt-6-sol-x, gpt-6-sol-max, gpt-6-luna,
                              business (alias biz), business-x, or business-max.
 
 Prompt input (choose one):
@@ -239,7 +239,7 @@ while (( $# > 0 )); do
       shift
       ;;
     --list-providers)
-      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen kimi glm glm-flash hy minimax magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max
+      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max
       exit 0
       ;;
     -h|--help)
@@ -283,6 +283,10 @@ case "$provider" in
   qwen)
     runner="qwen_codex"
     ;;
+  qwen-flash)
+    provider="qwen-flash"
+    runner="qwen-flash_codex"
+    ;;
   kimi)
     runner="kimi_codex"
     ;;
@@ -297,8 +301,16 @@ case "$provider" in
     provider="hy"
     runner="hy_codex"
     ;;
+  hy-flash)
+    provider="hy-flash"
+    runner="hy-flash_codex"
+    ;;
   minimax)
     runner="minimax_codex"
+    ;;
+  minimax-flash)
+    provider="minimax-flash"
+    runner="minimax-flash_codex"
     ;;
   magnitude)
     runner="magnitude_codex"

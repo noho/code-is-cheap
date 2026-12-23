@@ -104,7 +104,7 @@ value={'argv':args, 'tool_search':os.environ.get('ENABLE_TOOL_SEARCH')}
 if '--settings' in args:
  value['settings']=json.loads(args[args.index('--settings')+1])
  value['auth']=os.environ.get('ANTHROPIC_AUTH_TOKEN')
- value['inherited']={k:os.environ[k] for k in ('CLAUDE_CODE_EFFORT_LEVEL','MAX_THINKING_TOKENS') if k in os.environ}
+ value['inherited']={k:os.environ[k] for k in ('CLAUDE_CODE_EFFORT_LEVEL','MAX_THINKING_TOKENS','CLAUDE_CODE_AUTO_MODE_MODEL') if k in os.environ}
 else:
  home=Path(os.environ['CODEX_HOME'])
  value['card']=tomllib.loads((home/'magnitude.config.toml').read_text())
@@ -349,6 +349,7 @@ else:
             settings = captured['settings']['env']
             self.assertEqual(settings['ANTHROPIC_BASE_URL'], 'http://127.0.0.1:10100/inference/anthropic')
             self.assertEqual(settings['ANTHROPIC_MODEL'], MODEL)
+            self.assertEqual(settings['CLAUDE_CODE_AUTO_MODE_MODEL'], MODEL)
             self.assertEqual(settings['CLAUDE_CODE_EFFORT_LEVEL'], 'max')
             self.assertEqual(settings['CLAUDE_CODE_MAX_CONTEXT_TOKENS'], '262144')
             self.assertEqual(settings['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '229376')
@@ -736,6 +737,7 @@ if (home/'listed').exists(): sys.exit(1)
         self.assertEqual(json.loads(self.capture.read_text())['inherited'], {})
 
     def test_private_default_only_breaks_idle_ties(self):
+        self.env['CLAUDE_CODE_AUTO_MODE_MODEL'] = 'stale-classifier'
         config = copy.deepcopy(FACTORY['default']['magnitude'])
         for value in config.values():
             self.assertEqual(value['upstream_model'], '')
@@ -756,6 +758,8 @@ if (home/'listed').exists(): sys.exit(1)
             self.assertEqual(entry['default_reasoning_level'], 'high')
             claude = self.launch('magnitude_claude ping')
             self.assertEqual(claude['ANTHROPIC_MODEL'], OTHER)
+            self.assertEqual(claude['CLAUDE_CODE_AUTO_MODE_MODEL'], OTHER)
+            self.assertEqual(json.loads(self.capture.read_text())['inherited'], {})
             self.assertEqual(claude['CLAUDE_CODE_SUBAGENT_MODEL'], OTHER)
             self.assertEqual(claude['CLAUDE_CODE_EFFORT_LEVEL'], 'high')
             self.assertEqual(claude['CLAUDE_CODE_AUTO_COMPACT_WINDOW'], '114688')

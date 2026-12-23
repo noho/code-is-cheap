@@ -41,12 +41,15 @@ _claude_agent_title() {
     mimo-fast) print -r -- "ClaudeAgent-MiMo-Fast" ;;
     mimo-flash) print -r -- "ClaudeAgent-MiMo-Flash" ;;
     qwen)  print -r -- "ClaudeAgent-Qwen" ;;
+    qwen-flash) print -r -- "ClaudeAgent-Qwen-Flash" ;;
     kimi)  print -r -- "ClaudeAgent-Kimi" ;;
     glm)   print -r -- "ClaudeAgent-GLM" ;;
     glm-flash) print -r -- "ClaudeAgent-GLM-Flash" ;;
     magnitude) print -r -- "ClaudeAgent-Magnitude" ;;
     hy)    print -r -- "ClaudeAgent-HY" ;;
+    hy-flash) print -r -- "ClaudeAgent-HY-Flash" ;;
     minimax) print -r -- "ClaudeAgent-MiniMax" ;;
+    minimax-flash) print -r -- "ClaudeAgent-MiniMax-Flash" ;;
     *)     return 1 ;;
   esac
 }
@@ -61,8 +64,9 @@ _claude_agent_base_url() { _agent_tools_base_url "$1" claude; }
 
 _claude_agent_compact_window() {
   case "$1" in
-    ds-flash|mimo|mimo-fast|mimo-flash|qwen|kimi|glm|glm-flash|hy) print -r -- "786432" ;;
-    minimax)               print -r -- "524288" ;;
+    ds-flash|mimo|mimo-fast|mimo-flash|kimi|glm|glm-flash|hy|hy-flash) print -r -- "786432" ;;
+    qwen|qwen-flash)         print -r -- "737712" ;;
+    minimax|minimax-flash) print -r -- "524288" ;;
     magnitude)                 print -r -- "229376" ;;
     *)                     return 1 ;;
   esac
@@ -137,12 +141,15 @@ mimo_claude()  { _claude_agent_launch mimo "$@"; }
 mimo-fast_claude() { _claude_agent_launch mimo-fast "$@"; }
 mimo-flash_claude() { _claude_agent_launch mimo-flash "$@"; }
 qwen_claude()  { _claude_agent_launch qwen "$@"; }
+qwen-flash_claude() { _claude_agent_launch qwen-flash "$@"; }
 kimi_claude()  { _claude_agent_launch kimi "$@"; }
 glm_claude()   { _claude_agent_launch glm "$@"; }
 glm-flash_claude() { _claude_agent_launch glm-flash "$@"; }
 magnitude_claude() { _claude_agent_launch magnitude "$@"; }
 hy_claude()    { _claude_agent_launch hy "$@"; }
+hy-flash_claude() { _claude_agent_launch hy-flash "$@"; }
 minimax_claude() { _claude_agent_launch minimax "$@"; }
+minimax-flash_claude() { _claude_agent_launch minimax-flash "$@"; }
 
 # Shared home for every managed profile (`codex -p <id>` model cards): the real
 # directory ~/.codex (must not be a symlink — the desktop app's sandbox rejects
@@ -167,11 +174,14 @@ _codex_agent_title() {
     mimo-fast) print -r -- "CodexAgent-MiMo-Fast" ;;
     mimo-flash) print -r -- "CodexAgent-MiMo-Flash" ;;
     qwen)     print -r -- "CodexAgent-Qwen" ;;
+    qwen-flash) print -r -- "CodexAgent-Qwen-Flash" ;;
     kimi)     print -r -- "CodexAgent-Kimi" ;;
     glm)      print -r -- "CodexAgent-GLM" ;;
     glm-flash) print -r -- "CodexAgent-GLM-Flash" ;;
     hy) print -r -- "CodexAgent-HY" ;;
+    hy-flash) print -r -- "CodexAgent-HY-Flash" ;;
     minimax)  print -r -- "CodexAgent-MiniMax" ;;
+    minimax-flash) print -r -- "CodexAgent-MiniMax-Flash" ;;
     magnitude)    print -r -- "CodexAgent-Magnitude" ;;
     gpt-6-astra-max) print -r -- "CodexAgent-GPT-6-Astra-Max" ;;
     gpt-6-astra-x) print -r -- "CodexAgent-GPT-6-Astra-X" ;;
@@ -194,6 +204,9 @@ _codex_agent_shim_port() {
     glm-flash) print -r -- "8795" ;;
     hy) print -r -- "8796" ;;
     minimax) print -r -- "8797" ;;
+    minimax-flash) print -r -- "8798" ;;
+    qwen-flash) print -r -- "8799" ;;
+    hy-flash) print -r -- "8800" ;;
     kimi) print -r -- "8790" ;;
     mimo) print -r -- "8791" ;;
     mimo-fast) print -r -- "8794" ;;
@@ -506,8 +519,11 @@ mimo_codex()     { _codex_agent_launch mimo "$@"; }
 mimo-fast_codex() { _codex_agent_launch mimo-fast "$@"; }
 mimo-flash_codex() { _codex_agent_launch mimo-flash "$@"; }
 hy_codex()       { _codex_agent_launch hy "$@"; }
+hy-flash_codex() { _codex_agent_launch hy-flash "$@"; }
 minimax_codex()  { _codex_agent_launch minimax "$@"; }
+minimax-flash_codex() { _codex_agent_launch minimax-flash "$@"; }
 qwen_codex()     { _codex_agent_launch qwen "$@"; }
+qwen-flash_codex() { _codex_agent_launch qwen-flash "$@"; }
 kimi_codex()     { _codex_agent_launch kimi "$@"; }
 glm_codex()      { _codex_agent_launch glm "$@"; }
 glm-flash_codex() { _codex_agent_launch glm-flash "$@"; }
@@ -529,8 +545,11 @@ mimo_codex_app()     { _codex_agent_app mimo "$@"; }
 mimo-fast_codex_app() { _codex_agent_app mimo-fast "$@"; }
 mimo-flash_codex_app() { _codex_agent_app mimo-flash "$@"; }
 hy_codex_app()       { _codex_agent_app hy "$@"; }
+hy-flash_codex_app() { _codex_agent_app hy-flash "$@"; }
 minimax_codex_app()  { _codex_agent_app minimax "$@"; }
+minimax-flash_codex_app() { _codex_agent_app minimax-flash "$@"; }
 qwen_codex_app()     { _codex_agent_app qwen "$@"; }
+qwen-flash_codex_app() { _codex_agent_app qwen-flash "$@"; }
 kimi_codex_app()     { _codex_agent_app kimi "$@"; }
 glm_codex_app()      { _codex_agent_app glm "$@"; }
 glm-flash_codex_app() { _codex_agent_app glm-flash "$@"; }

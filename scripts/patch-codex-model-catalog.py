@@ -2,11 +2,12 @@
 """Assemble official catalogs, authored Hy/MiniMax metadata and the magnitude fallback.
 
 Official cloud inputs are byte-verified tracked snapshots, preserved in full. Only the
-user-authorized GLM Flash identity derivation and independent native guardian
-transport adaptations are applied. --source supplies native guardian/magnitude
-metadata only. The installed CLI parses every assembled catalog in an empty
-home before any output replacement. --dry-run never writes the output directory.
-Standalone writes are per file; sync owns narrow ordinary-install rollback.
+user-authorized GLM and Qwen identity derivations plus independent native guardian
+transport adaptations are applied. Qwen Flash maps directly to its tracked official
+snapshot entry. --source supplies native guardian/magnitude metadata only. The
+installed CLI parses every assembled catalog in an empty home before any output
+replacement. --dry-run never writes the output directory. Standalone writes are
+per file; sync owns narrow ordinary-install rollback.
 """
 
 from __future__ import annotations
@@ -25,7 +26,11 @@ from pathlib import Path
 HOME = Path.home()
 SHARED_HOME = Path(os.environ.get("CODEX_SHARED_HOME", HOME / ".codex"))
 CATALOG_DIR = SHARED_HOME / "model-catalogs"
-DEFAULT_PROFILES = ["ds-flash", "glm", "glm-flash", "hy", "kimi", "magnitude", "mimo", "mimo-fast", "mimo-flash", "minimax", "qwen"]
+DEFAULT_PROFILES = [
+    "ds-flash", "glm", "glm-flash", "hy", "hy-flash", "kimi", "magnitude",
+    "mimo", "mimo-fast", "mimo-flash", "minimax", "minimax-flash", "qwen",
+    "qwen-flash",
+]
 TARGET_ENTRY = "codex-auto-review"
 WANT_TOOL_MODE = "direct"
 EXPECTED_BEFORE = "code_mode_only"
@@ -40,13 +45,14 @@ SOURCE_HASHES = {
 }
 OFFICIAL = {
     "ds-flash": ("ds", "deepseek-flash", "deepseek-flash"),
-    "glm": ("glm", "glm-5.3", "glm-5.3"),
+    "glm": ("glm", "glm-5.3", "glm-5.4"),
     "glm-flash": ("glm", "glm-5.3", "glm-5.3-flash"),
     "kimi": ("kimi", "k3", "k3"),
     "mimo": ("mimo", "mimo-v2.6-pro", "mimo-v2.6-pro"),
     "mimo-fast": ("mimo", "mimo-v2.6-pro-ultraspeed", "mimo-v2.6-pro-ultraspeed"),
     "mimo-flash": ("mimo", "mimo-v2.6-flash", "mimo-v2.6-flash"),
-    "qwen": ("qwen", "qwen3.8-max", "qwen3.8-max"),
+    "qwen": ("qwen", "qwen3.8-max", "qwen4-max"),
+    "qwen-flash": ("qwen", "qwen3.8-flash", "qwen3.8-flash"),
 }
 
 warnings: list[str] = []
@@ -155,7 +161,7 @@ def official_catalog(native: dict, profile: str, cards_dir: Path) -> dict:
             raise ValueError("selected effective context percent must be 1..100")
         if selected.get("tool_mode") not in (None, "direct", "code_mode", "code_mode_only"):
             raise ValueError("selected tool_mode is unknown")
-        expected_window = 983616 if profile == "qwen" else 1048576
+        expected_window = 983616 if profile in {"qwen", "qwen-flash"} else 1048576
         if (card.get("model") != selected_slug or card.get("model_reasoning_effort") != "max"
                 or card.get("model_catalog_json") != str(CATALOG_DIR / f"{profile}.json")
                 or not CATALOG_DIR.is_absolute()):
@@ -168,7 +174,7 @@ def official_catalog(native: dict, profile: str, cards_dir: Path) -> dict:
             raise ValueError("card compact limit must equal approved 75% and fit effective/native cap")
     except (OSError, ValueError) as exc:
         raise ValueError(f"{profile}: {card_path}, selected slug {selected_slug}: {exc}") from None
-    if profile.startswith("mimo") or profile == "qwen":
+    if profile.startswith("mimo") or profile in {"qwen", "qwen-flash"}:
         status = "MiMo max is user-confirmed" if profile.startswith("mimo") else "Qwen max is selected but unadvertised"
         print(f"note: {profile}: {status}; official effort metadata is preserved")
     catalog["models"].append(guardian_entry(native, profile))
@@ -293,9 +299,9 @@ def session_entry(catalog: dict, model: str, window: int) -> dict | None:
     return entry
 
 
-def hy_session_entry() -> dict:
+def hy_session_entry(model: str = "hy4", display_name: str = "Hy4 (repository compatibility)") -> dict:
     # Authored explicitly, not derived from another provider or GPT instructions.
-    return dict(slug='hy4', display_name='Hy4 (repository compatibility)',
+    return dict(slug=model, display_name=display_name,
                 description='Repository-authored minimal native compatibility metadata; no capability certification.',
                 default_reasoning_level='high', supported_reasoning_levels=[dict(effort='high', description='Documented Hy effort')],
                 shell_type='unified_exec', visibility='hide', supported_in_api=True, priority=99,
@@ -316,22 +322,26 @@ def hy_session_entry() -> dict:
                 'Do not bypass a denied review. Report actual observed tool output accurately and finish concisely.')
 
 
-def hy_catalog(native: dict, cards_dir: Path) -> dict:
+def hy_catalog(native: dict, cards_dir: Path, profile: str = "hy") -> dict:
     """Repository-authored runtime metadata, independent of official snapshots."""
-    path = cards_dir / "hy.config.toml"
+    model, provider, display_name = {
+        "hy": ("hy4", "hy", "Hy4 (repository compatibility)"),
+        "hy-flash": ("hy4-flash", "hy_flash", "Hy4 Flash (repository compatibility)"),
+    }[profile]
+    path = cards_dir / f"{profile}.config.toml"
     card = tomllib.loads(path.read_text())
-    expected = dict(model="hy4", model_provider="hy", model_reasoning_effort="high",
+    expected = dict(model=model, model_provider=provider, model_reasoning_effort="high",
                     model_context_window=1048576, model_auto_compact_token_limit=786432,
-                    model_catalog_json=str(CATALOG_DIR / "hy.json"), web_search="disabled")
+                    model_catalog_json=str(CATALOG_DIR / f"{profile}.json"), web_search="disabled")
     if card != expected or not CATALOG_DIR.is_absolute():
-        raise ValueError(f"hy: {path}: card differs from approved Hy runtime contract")
-    return {"models": [hy_session_entry(), guardian_entry(native, "hy")]}
+        raise ValueError(f"{profile}: {path}: card differs from approved Hy runtime contract")
+    return {"models": [hy_session_entry(model, display_name), guardian_entry(native, profile)]}
 
 
-def minimax_session_entry() -> dict:
+def minimax_session_entry(model: str = "MiniMax-M4") -> dict:
     # Authored from MiniMax documentation; no model donor or capability certification.
     return dict(
-        slug='MiniMax-M4', display_name='MiniMax-M4 (repository compatibility)',
+        slug=model, display_name=f'{model} (repository compatibility)',
         description='Repository-authored compatibility metadata from MiniMax documentation; no capability certification.',
         default_reasoning_level='max',
         supported_reasoning_levels=[
@@ -361,16 +371,20 @@ def minimax_session_entry() -> dict:
         'Do not bypass a denied review. Report actual observed tool output accurately and finish concisely.')
 
 
-def minimax_catalog(native: dict, cards_dir: Path) -> dict:
+def minimax_catalog(native: dict, cards_dir: Path, profile: str = "minimax") -> dict:
     """Repository-authored runtime metadata, independent of official snapshots."""
-    path = cards_dir / "minimax.config.toml"
+    model, provider = {
+        "minimax": ("MiniMax-M4", "minimax"),
+        "minimax-flash": ("MiniMax-M3.1-Flash", "minimax_flash"),
+    }[profile]
+    path = cards_dir / f"{profile}.config.toml"
     card = tomllib.loads(path.read_text())
-    expected = dict(model="MiniMax-M4", model_provider="minimax", model_reasoning_effort="max",
+    expected = dict(model=model, model_provider=provider, model_reasoning_effort="max",
                     model_context_window=524288, model_auto_compact_token_limit=393216,
-                    model_catalog_json=str(CATALOG_DIR / "minimax.json"), web_search="disabled")
+                    model_catalog_json=str(CATALOG_DIR / f"{profile}.json"), web_search="disabled")
     if card != expected or not CATALOG_DIR.is_absolute():
-        raise ValueError(f"minimax: {path}: card differs from approved MiniMax runtime contract")
-    return {"models": [minimax_session_entry(), guardian_entry(native, "minimax")]}
+        raise ValueError(f"{profile}: {path}: card differs from approved MiniMax runtime contract")
+    return {"models": [minimax_session_entry(model), guardian_entry(native, profile)]}
 
 
 def stage_magnitude_default(native: dict, cards_dir: Path, model: str) -> None:
@@ -394,10 +408,10 @@ def stage_magnitude_default(native: dict, cards_dir: Path, model: str) -> None:
 
 
 def assemble(native: dict, profile: str, cards_dir: Path) -> dict:
-    if profile == "hy":
-        return hy_catalog(native, cards_dir)
-    if profile == "minimax":
-        return minimax_catalog(native, cards_dir)
+    if profile in {"hy", "hy-flash"}:
+        return hy_catalog(native, cards_dir, profile)
+    if profile in {"minimax", "minimax-flash"}:
+        return minimax_catalog(native, cards_dir, profile)
     if profile in OFFICIAL:
         return official_catalog(native, profile, cards_dir)
     if profile != "magnitude":

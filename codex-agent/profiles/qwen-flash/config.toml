@@ -1,0 +1,13 @@
+# `codex -p qwen-flash` model card. Layered over the shared-home base config
+# (~/.codex/config.toml), which owns policy and machine-local
+# runtime state. Only model deltas live here.
+
+model = "qwen3.8-flash"
+model_provider = "qwen_flash"
+model_reasoning_effort = "max"
+model_context_window = 983616
+model_auto_compact_token_limit = 737712
+model_catalog_json = "@HOME@/.codex/model-catalogs/qwen-flash.json"
+
+# Non-GPT gateways: keep the search tool off.
+web_search = "disabled"

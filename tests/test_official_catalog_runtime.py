@@ -34,7 +34,8 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 PROFILE_IDS = {'ds-flash':'deepseek', 'glm':'glm', 'glm-flash':'glm_flash', 'kimi':'kimi',
                'mimo':'mimo', 'mimo-fast':'mimo_fast', 'mimo-flash':'mimo_flash', 'minimax':'minimax',
-               'qwen':'qwen', 'hy':'hy'}
+               'minimax-flash':'minimax_flash', 'qwen':'qwen', 'qwen-flash':'qwen_flash',
+               'hy':'hy', 'hy-flash':'hy_flash'}
 
 
 def decoded(raw, headers):
@@ -386,7 +387,7 @@ class OfficialRuntimeTests(unittest.TestCase):
             self.assertNotIn('fixture-key',before['headers'].get('authorization',''))
             self.assertEqual(original.get('instructions'),wire.get('instructions'))
             self.assertEqual(original.get('reasoning'),wire.get('reasoning'))
-            if original['model']!= 'codex-auto-review':self.assertEqual(original['reasoning']['effort'],'high' if fixture.profile=='hy' else 'max')
+            if original['model']!= 'codex-auto-review':self.assertEqual(original['reasoning']['effort'],'high' if fixture.profile in ('hy','hy-flash') else 'max')
             lite=fixture.profile.startswith('mimo')
             items=[i for i in original['input'] if i.get('type')=='additional_tools']
             if lite:
@@ -455,7 +456,7 @@ class OfficialRuntimeTests(unittest.TestCase):
         events=[(n,json.loads(line)) for n,line in enumerate(matches[0].read_text().splitlines(),1)]
         context=[(n,d) for n,d in events if d.get('type')=='turn_context']
         counts=[(n,d) for n,d in events if d.get('type')=='event_msg' and d['payload'].get('type')=='token_count']
-        self.assertTrue(any(d['payload']['model']=='qwen3.8-max' and d['payload']['effort']=='max' for n,d in context))
+        self.assertTrue(any(d['payload']['model']=='qwen4-max' and d['payload']['effort']=='max' for n,d in context))
         self.assertTrue(any(d['payload']['info']['model_context_window']==934435 for n,d in counts))
         (f.root/'context-evidence.json').write_text(json.dumps(dict(rollout=str(matches[0]),turn_context=context,token_count=counts),indent=2))
         self.check_success(f,done)
