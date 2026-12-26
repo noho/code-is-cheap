@@ -772,10 +772,12 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
         head = bytearray()
-        if guardian or (native_map and not (200 <= resp.status < 300)):
+        if guardian or not (200 <= resp.status < 300):
             # Already buffered in full above; forward in one piece.
             relayed = len(data)
-            head.extend(data[:8192])
+            # Keep ordinary upstream errors out of response dumps, even after model rewriting.
+            if guardian or native_map:
+                head.extend(data[:8192])
             try:
                 self.wfile.write(data)
                 self.wfile.flush()
@@ -822,7 +824,7 @@ class Handler(BaseHTTPRequestHandler):
             self._dump(body, note if note != "ok" else "nostream")
             self._dump(bytes(head), note if note != "ok" else "nostream", kind="resp")
         elif not (200 <= resp.status < 300) and head:
-            # The error message lives in the response body -- always keep it.
+            # Preserve the existing guardian and native error diagnostics.
             self._dump(bytes(head), str(resp.status), kind="resp")
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _handle
