@@ -336,6 +336,8 @@ Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登�
 
 `hy` 和 `hy-flash` 的工厂默认地址均为腾讯 Token Plan 的 `https://tokenhub.tencentmaas.com/plan/v3`（Codex）和 `https://tokenhub.tencentmaas.com/plan/anthropic`（Claude）。使用套餐需填写有相应权限的 Token Plan 密钥。实际可用性取决于账号权限和服务状态。
 
+**已有安装升级时请注意**，同步会保留私有配置中 `default.hy` 和 `default.hy-flash` 原有的普通 API 地址。只更换密钥会把 Token Plan 密钥发往错误的端点。要切换到 Token Plan，请从 `config/endpoints.example.json` 的 `default.hy` 或 `default.hy-flash` 中，将所需 runtime 的完整条目复制到私有 `default` 下的对应位置，并填入匹配的套餐密钥。若对应的普通 API `override` 仍处于启用状态，请将其 provider 或 runtime 改为无法识别的名称以停用。
+
 如需使用腾讯普通 API，请将下列所需条目合并到私有 `override` 中，并将占位符替换为普通 API 密钥。同步不会改写已有私有配置。每个 runtime 按私有 `override`、私有 `default`、工厂默认值的顺序选择完整的 URL、模型和密钥，密钥不会从其他条目或环境变量补齐。
 
 ```json

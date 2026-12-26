@@ -360,6 +360,8 @@ Antigravity (`agy`) launchers and `agy-agent-run` use your local `agy` CLI accou
 
 Both `hy` and `hy-flash` default to Tencent Token Plan at `https://tokenhub.tencentmaas.com/plan/v3` (Codex) and `https://tokenhub.tencentmaas.com/plan/anthropic` (Claude). Supply a Token Plan key with access to the selected model. Availability depends on account permissions and service status.
 
+**Upgrading an existing installation?** Sync preserves ordinary API URLs in your private `default.hy` and `default.hy-flash`. Changing only the key would send your Token Plan key to the wrong endpoint. To switch to Token Plan, copy each needed runtime’s complete entry from `default.hy` or `default.hy-flash` in `config/endpoints.example.json` into the same location in your private `default` and fill in the matching Plan key. Disable any corresponding active ordinary API override by renaming its provider or runtime to an unrecognized name.
+
 For the ordinary Tencent API, merge the desired entries below into your private `override` object and replace the placeholders with an ordinary API key. Sync preserves existing private settings. Each runtime selects its complete URL, model and key from private `override`, then private `default`, then factory defaults. Keys never fall back to another entry or the environment.
 
 ```json
