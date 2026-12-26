@@ -51,10 +51,10 @@ class ProviderRegistryTests(unittest.TestCase):
         registry_ports = [
             urlsplit(provider["base_url"]).port
             for provider_id, provider in providers.items()
-            if provider_id != "magnitude"
+            if provider_id not in {"magnitude", "magpie"}
         ]
         route_ports = [route["port"] for route in routes]
-        self.assertEqual(len(providers), 15)
+        self.assertEqual(len(providers), 16)
         self.assertEqual(len(registry_ports), len(set(registry_ports)))
         self.assertEqual(sorted(registry_ports), expected)
         self.assertEqual(len(route_ports), len(set(route_ports)))
@@ -262,7 +262,7 @@ class ProviderRegistryTests(unittest.TestCase):
         for card in (ROOT / "codex-agent/profiles").glob("*/config.toml"):
             data = tomllib.loads(card.read_text())
             provider_id = data.get("model_provider", "openai")
-            if provider_id in {"openai", "magnitude"}:
+            if provider_id in {"openai", "magnitude", "magpie"}:
                 continue
             with self.subTest(card=card.parent.name):
                 provider = providers[provider_id]

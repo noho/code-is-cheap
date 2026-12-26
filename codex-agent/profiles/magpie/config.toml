@@ -1,0 +1,2 @@
+# The launcher selects the model. Magpie serves the catalog and model limits.
+model_provider = "magpie"

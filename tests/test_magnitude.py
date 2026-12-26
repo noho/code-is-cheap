@@ -154,7 +154,7 @@ Path(os.environ['CAPTURE']).write_text(json.dumps(value))
         for runtime in ('claude', 'codex'):
             self.launch(f'magnitude_{runtime} --title')
             self.assertEqual((self.home/'title').read_text(), f'select-pane -T {runtime.title()}Agent-Magnitude')
-        self.launch('magnitude_codex --resume=saved-id')
+        self.launch('magnitude_codex resume saved-id')
         args = json.loads(self.capture.read_text())['argv']
         self.assertEqual(args[0], 'resume')
         self.assertEqual(args[-3:], ['-p', 'magnitude', 'saved-id'])

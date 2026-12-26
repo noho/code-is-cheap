@@ -47,6 +47,7 @@ _claude_agent_title() {
     glm)   print -r -- "ClaudeAgent-GLM" ;;
     glm-flash) print -r -- "ClaudeAgent-GLM-Flash" ;;
     magnitude) print -r -- "ClaudeAgent-Magnitude" ;;
+    magpie) print -r -- "ClaudeAgent-Magpie" ;;
     hy)    print -r -- "ClaudeAgent-HY" ;;
     hy-flash) print -r -- "ClaudeAgent-HY-Flash" ;;
     minimax) print -r -- "ClaudeAgent-MiniMax" ;;
@@ -69,6 +70,7 @@ _claude_agent_compact_window() {
     qwen|qwen-flash)         print -r -- "737712" ;;
     minimax|minimax-flash) print -r -- "524288" ;;
     magnitude)                 print -r -- "229376" ;;
+    magpie)                    print -r -- "" ;;
     *)                     return 1 ;;
   esac
 }
@@ -109,6 +111,12 @@ _claude_agent_launch() (
   while (( $# > 0 )); do
     case "$1" in
       --) claude_args+=("$@"); break ;;
+      --settings|--settings=*)
+        if [[ "$agent_id" == magpie ]]; then
+          print -u2 -- "magpie_claude manages --settings for local credential isolation"
+          return 2
+        fi
+        claude_args+=("$1"); shift ;;
       --full-access) full_access=true; shift ;;
       --title)
         set_title=true
@@ -121,9 +129,13 @@ _claude_agent_launch() (
   if [[ "$set_title" == true && -n "${TMUX:-}" ]] && command -v tmux >/dev/null 2>&1; then
     tmux select-pane -T "$title" >/dev/null 2>&1 || true
   fi
-  # One helper snapshot selects URL/model/key; only exec'd Claude receives the
-  # canonical token. No key is printed or placed in argv/settings JSON.
+  # Private credentials stay in the child environment. Magpie's settings
+  # carry only a public marker to override any saved Claude credentials.
   local -a helper_args=()
+  if [[ "$agent_id" == magpie && "${claude_args[1]:-}" == (--help|-h|--version|-v) ]]; then
+    command claude "${claude_args[@]}"
+    return $?
+  fi
   [[ "$full_access" == true ]] && helper_args+=(--full-access)
   if [[ "${AGENT_SANDBOX_CLAUDE:-}" == 1 ]]; then
     claude_args=(--safe-mode --setting-sources "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --tools 'Bash,Read,Write,Edit,Glob,Grep' "${claude_args[@]}")
@@ -148,6 +160,7 @@ kimi-flash_claude() { _claude_agent_launch kimi-flash "$@"; }
 glm_claude()   { _claude_agent_launch glm "$@"; }
 glm-flash_claude() { _claude_agent_launch glm-flash "$@"; }
 magnitude_claude() { _claude_agent_launch magnitude "$@"; }
+magpie_claude() { _claude_agent_launch magpie "$@"; }
 hy_claude()    { _claude_agent_launch hy "$@"; }
 hy-flash_claude() { _claude_agent_launch hy-flash "$@"; }
 minimax_claude() { _claude_agent_launch minimax "$@"; }
@@ -186,6 +199,7 @@ _codex_agent_title() {
     minimax)  print -r -- "CodexAgent-MiniMax" ;;
     minimax-flash) print -r -- "CodexAgent-MiniMax-Flash" ;;
     magnitude)    print -r -- "CodexAgent-Magnitude" ;;
+    magpie)       print -r -- "CodexAgent-Magpie" ;;
     gpt-6-astra-max) print -r -- "CodexAgent-GPT-6-Astra-Max" ;;
     gpt-6-astra-x) print -r -- "CodexAgent-GPT-6-Astra-X" ;;
     gpt-6-astra) print -r -- "CodexAgent-GPT-6-Astra" ;;
@@ -285,7 +299,7 @@ _codex_agent_require_home() {
     return 1
   }
   case "$agent_id" in
-    magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna) ;;
+    magpie|magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna) ;;
     *)
       local helper
       helper="$(_agent_tools_connection_helper)" || return 1
@@ -306,6 +320,28 @@ _codex_agent_app() (
     return 1
   fi
 
+  local magpie_model=""
+  if [[ "$agent_id" == magpie ]]; then
+    local -a paths=()
+    while (( $# )); do
+      case "$1" in
+        -m|--model|-m=*|--model=*)
+          [[ -z "$magpie_model" ]] || { print -u2 -- "Specify one Magpie model"; return 2; }
+          if [[ "$1" == *=* ]]; then
+            magpie_model="${1#*=}"
+          else
+            shift
+            magpie_model="${1:-}"
+          fi
+          [[ -n "$magpie_model" ]] || { print -u2 -- "Missing Magpie model"; return 2; } ;;
+        --) shift; paths+=("$@"); break ;;
+        -*) print -u2 -- "Usage: magpie_codex_app [-m MODEL] [workspace]"; return 2 ;;
+        *) paths+=("$1") ;;
+      esac
+      shift
+    done
+    set -- "${paths[@]}"
+  fi
   (( $# <= 1 )) || {
     echo "${agent_id}_codex_app: 只接受一个 workspace 路径" >&2
     return 2
@@ -336,7 +372,11 @@ _codex_agent_app() (
   workspace_url="$(jq -rn --arg path "$workspace" '"codex://threads/new?path=\($path | @uri)"')" || return 1
 
   local magnitude_options
-  if [[ "$agent_id" == magnitude ]]; then
+  if [[ "$agent_id" == magpie ]]; then
+    local helper
+    helper="$(_agent_tools_connection_helper)" || return 1
+    magpie_model="$(CODEX_HOME="$codex_home" python3 "$helper" --magpie-codex app --magpie-model="$magpie_model")" || return 1
+  elif [[ "$agent_id" == magnitude ]]; then
     local helper digest
     helper="$(_agent_tools_connection_helper)" || return 1
     magnitude_options="$(CODEX_HOME="$codex_home" python3 "$helper" --magnitude-codex-options)" || return 1
@@ -381,13 +421,22 @@ sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")
         return 1
       fi
     else
+      if [[ "$agent_id" == magpie && ( -L "$HOME/.codex-agent" || -L "$HOME/.codex-agent/app-data" ||
+            -L "$user_data" || -L "$app_home" || -L "$app_home/config.toml" ) ]]; then
+        print -u2 -- "Magpie App requires its own directory and config without symlinks"
+        return 1
+      fi
       mkdir -p "$app_home" || return 1
       local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
       if [[ "$agent_id" == magnitude ]]; then
         compose_args+=(--magnitude-options "$magnitude_options")
+      elif [[ "$agent_id" == magpie ]]; then
+        compose_args+=(--magpie-model "$magpie_model")
       fi
       compose-codex-app-config.py "${compose_args[@]}" || return 1
-      [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
+      if [[ "$agent_id" != magpie ]]; then
+        [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
+      fi
     fi
     codex_home="$app_home"
   fi
@@ -426,7 +475,7 @@ _codex_agent_launch() (
   local codex_home="$(_codex_agent_home "$agent_id")" || return 1
   local set_title=false
   local full_access=false
-  local helper
+  local helper arg
   local -a codex_args=()
 
   while (( $# > 0 )); do
@@ -460,7 +509,6 @@ _codex_agent_launch() (
     esac
   done
   if [[ "$full_access" == true ]]; then
-    local arg
     for arg in "${codex_args[@]}"; do
       [[ "$arg" == -- ]] && break
       case "$arg" in
@@ -472,43 +520,45 @@ _codex_agent_launch() (
 
   _agent_tools_scrub_credentials || return 1
   _codex_agent_require_home "$agent_id" "${codex_args[1]:-}" || return 1
-  # Compatibility aliases only; Codex owns session lookup and resume behavior.
-  if (( ${#codex_args[@]} > 0 )); then
-    case "${codex_args[1]}" in
-      --resume) codex_args[1]=resume ;;
-      --resume=*)
-        codex_args=(resume "${codex_args[1]#--resume=}" "${(@)codex_args[2,-1]}")
-        ;;
-    esac
-  fi
   if [[ "$set_title" == true && -n "${TMUX:-}" ]] && command -v tmux >/dev/null 2>&1; then
     tmux select-pane -T "$title" >/dev/null 2>&1 || true
+  fi
+
+  local -a overrides=()
+  if [[ "$agent_id" == magpie ]]; then
+    local mode=new magpie_model
+    for arg in "${codex_args[@]}"; do
+      case "$arg" in
+        --) break ;;
+        --help|-h|--version|-V) mode=help; break ;;
+        -m*|--model|--model=*) mode=native ;;
+      esac
+    done
+    if [[ "$mode" != help ]]; then
+      helper="$(_agent_tools_connection_helper)" || return 1
+      magpie_model="$(CODEX_HOME="$codex_home" python3 "$helper" --magpie-codex "$mode")" || return 1
+      [[ -z "$magpie_model" ]] || overrides+=(--model "$magpie_model")
+    fi
+  elif [[ "$agent_id" == magnitude ]]; then
+    local magnitude_options option
+    helper="$(_agent_tools_connection_helper)" || return 1
+    magnitude_options="$(CODEX_HOME="$codex_home" python3 "$helper" --magnitude-codex-options)" || return 1
+    for option in "${(@f)magnitude_options}"; do
+      overrides+=(-c "$option")
+    done
   fi
 
   # Select one card in the chosen account home, including on resume.
   # `exec resume` has no -p of its own, so the flag goes right after `exec`.
   case "${codex_args[1]:-}" in
     exec|resume|review)
-      codex_args=("${codex_args[1]}" -p "$agent_id" "${(@)codex_args[2,-1]}")
+      codex_args=("${codex_args[1]}" "${overrides[@]}" -p "$agent_id" "${(@)codex_args[2,-1]}")
       ;;
     *)
-      codex_args=(-p "$agent_id" "${codex_args[@]}")
+      codex_args=("${overrides[@]}" -p "$agent_id" "${codex_args[@]}")
       ;;
   esac
 
-  if [[ "$agent_id" == magnitude ]]; then
-    local magnitude_options option
-    local -a overrides=()
-    helper="$(_agent_tools_connection_helper)" || return 1
-    magnitude_options="$(CODEX_HOME="$codex_home" python3 "$helper" --magnitude-codex-options)" || return 1
-    for option in "${(@f)magnitude_options}"; do
-      overrides+=(-c "$option")
-    done
-    case "${codex_args[1]:-}" in
-      exec|resume|review) codex_args=("${codex_args[1]}" "${overrides[@]}" "${(@)codex_args[2,-1]}") ;;
-      *) codex_args=("${overrides[@]}" "${codex_args[@]}") ;;
-    esac
-  fi
   [[ "$full_access" == true ]] && codex_args=(--dangerously-bypass-approvals-and-sandbox "${codex_args[@]}")
   if [[ -n "${AGENT_RUN_ERROR_FD:-}" ]]; then
     helper="$(_agent_tools_connection_helper)" || return 1
@@ -533,6 +583,7 @@ kimi-flash_codex() { _codex_agent_launch kimi-flash "$@"; }
 glm_codex()      { _codex_agent_launch glm "$@"; }
 glm-flash_codex() { _codex_agent_launch glm-flash "$@"; }
 magnitude_codex()    { _codex_agent_launch magnitude "$@"; }
+magpie_codex()       { _codex_agent_launch magpie "$@"; }
 gpt-6-astra-x_codex() { _codex_agent_launch gpt-6-astra-x "$@"; }
 gpt-6-astra-max_codex() { _codex_agent_launch gpt-6-astra-max "$@"; }
 gpt-6-astra_codex() { _codex_agent_launch gpt-6-astra "$@"; }
@@ -560,6 +611,7 @@ kimi-flash_codex_app() { _codex_agent_app kimi-flash "$@"; }
 glm_codex_app()      { _codex_agent_app glm "$@"; }
 glm-flash_codex_app() { _codex_agent_app glm-flash "$@"; }
 magnitude_codex_app()    { _codex_agent_app magnitude "$@"; }
+magpie_codex_app()       { _codex_agent_app magpie "$@"; }
 gpt-6-astra-x_codex_app() { _codex_agent_app gpt-6-astra-x "$@"; }
 gpt-6-astra-max_codex_app() { _codex_agent_app gpt-6-astra-max "$@"; }
 gpt-6-astra_codex_app() { _codex_agent_app gpt-6-astra "$@"; }
