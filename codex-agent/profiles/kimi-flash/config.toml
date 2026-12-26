@@ -1,0 +1,13 @@
+# `codex -p kimi-flash` model card. Layered over the shared-home base config
+# (~/.codex/config.toml), which owns policy and machine-local
+# runtime state. Only model deltas live here.
+
+model = "k3.2-flash"
+model_provider = "kimi_flash"
+model_reasoning_effort = "max"
+model_context_window = 1048576
+model_auto_compact_token_limit = 786432
+model_catalog_json = "@HOME@/.codex/model-catalogs/kimi-flash.json"
+
+# Non-GPT gateways: keep the search tool off.
+web_search = "disabled"

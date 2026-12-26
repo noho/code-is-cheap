@@ -28,7 +28,7 @@
     },
     {
       "port": 8790,
-      "to": "k3",
+      "to": "k3.1-pro",
       "id_fix": false,
       "json_fmt_fix": false,
       "drop_tools_item": false,
@@ -157,6 +157,18 @@
       "agent_message_fix": true,
       "native_agent_request_flatten": false,
       "native_agent_response_restore": false
+    },
+    {
+      "port": 8801,
+      "to": "k3.2-flash",
+      "id_fix": false,
+      "json_fmt_fix": false,
+      "drop_tools_item": false,
+      "endpoint_id": "kimi-flash",
+      "request_prefix": "/coding/v1",
+      "agent_message_fix": true,
+      "native_agent_request_flatten": true,
+      "native_agent_response_restore": true
     }
   ]
 }

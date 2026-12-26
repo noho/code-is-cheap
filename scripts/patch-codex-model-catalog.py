@@ -2,9 +2,11 @@
 """Assemble official catalogs, authored Hy/MiniMax metadata and the magnitude fallback.
 
 Official cloud inputs are byte-verified tracked snapshots, preserved in full. Only the
-user-authorized GLM and Qwen identity derivations plus independent native guardian
-transport adaptations are applied. Qwen Flash maps directly to its tracked official
-snapshot entry. --source supplies native guardian/magnitude metadata only. The
+user-authorized identity derivations defined in OFFICIAL and independent native
+guardian transport adaptations are applied. The qwen-flash profile maps directly
+to its tracked official entry.
+
+--source supplies native guardian/magnitude metadata only. The
 installed CLI parses every assembled catalog in an empty home before any output
 replacement. --dry-run never writes the output directory. Standalone writes are
 per file; sync owns narrow ordinary-install rollback.
@@ -27,7 +29,7 @@ HOME = Path.home()
 SHARED_HOME = Path(os.environ.get("CODEX_SHARED_HOME", HOME / ".codex"))
 CATALOG_DIR = SHARED_HOME / "model-catalogs"
 DEFAULT_PROFILES = [
-    "ds-flash", "glm", "glm-flash", "hy", "hy-flash", "kimi", "magnitude",
+    "ds-flash", "glm", "glm-flash", "hy", "hy-flash", "kimi", "kimi-flash", "magnitude",
     "mimo", "mimo-fast", "mimo-flash", "minimax", "minimax-flash", "qwen",
     "qwen-flash",
 ]
@@ -47,7 +49,8 @@ OFFICIAL = {
     "ds-flash": ("ds", "deepseek-flash", "deepseek-flash"),
     "glm": ("glm", "glm-5.3", "glm-5.4"),
     "glm-flash": ("glm", "glm-5.3", "glm-5.3-flash"),
-    "kimi": ("kimi", "k3", "k3"),
+    "kimi": ("kimi", "k3", "k3.1-pro"),
+    "kimi-flash": ("kimi", "k3", "k3.2-flash"),
     "mimo": ("mimo", "mimo-v2.6-pro", "mimo-v2.6-pro"),
     "mimo-fast": ("mimo", "mimo-v2.6-pro-ultraspeed", "mimo-v2.6-pro-ultraspeed"),
     "mimo-flash": ("mimo", "mimo-v2.6-flash", "mimo-v2.6-flash"),

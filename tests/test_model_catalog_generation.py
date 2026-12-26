@@ -182,7 +182,9 @@ class OfficialAssemblyTests(unittest.TestCase):
         self.assertEqual(module.OFFICIAL['glm-flash'], ('glm', 'glm-5.3', 'glm-5.3-flash'))
         self.assertEqual(module.OFFICIAL['qwen'], ('qwen', 'qwen3.8-max', 'qwen4-max'))
         self.assertEqual(module.OFFICIAL['qwen-flash'], ('qwen', 'qwen3.8-flash', 'qwen3.8-flash'))
-        self.assertEqual(len(module.OFFICIAL), 9)
+        self.assertEqual(module.OFFICIAL['kimi'], ('kimi', 'k3', 'k3.1-pro'))
+        self.assertEqual(module.OFFICIAL['kimi-flash'], ('kimi', 'k3', 'k3.2-flash'))
+        self.assertEqual(len(module.OFFICIAL), 10)
         with patch.object(module, 'session_entry', side_effect=AssertionError('cloud donor forbidden')):
             for profile, (family, donor_slug, selected_slug) in module.OFFICIAL.items():
                 with self.subTest(profile=profile):
@@ -217,7 +219,7 @@ class OfficialAssemblyTests(unittest.TestCase):
                     if profile in {'qwen', 'qwen-flash'}:
                         self.assertNotIn('max_context_window', selected)
                         self.assertEqual(selected['shell_type'], 'default')
-                    if profile == 'kimi':
+                    if family == 'kimi':
                         self.assertNotIn('kimi-k3', [m['slug'] for m in output['models']])
         self.assertEqual(module.warnings, [])
 
@@ -238,11 +240,15 @@ class OfficialAssemblyTests(unittest.TestCase):
             doc['models'][0]['future_nested'] = {'keep': ['x']}
             return doc
         source = self.changed_source('kimi', change)
-        generated = module.assemble(NATIVE, 'kimi', self.home)
-        self.assertEqual(generated['future_root'], source['future_root'])
-        self.assertEqual(generated['models'][:-1], source['models'])
-        generated['models'][0]['future_nested']['keep'].append('y')
-        self.assertEqual(module.official_source('kimi'), source)
+        for profile in ('kimi', 'kimi-flash'):
+            with self.subTest(profile=profile):
+                generated = module.assemble(NATIVE, profile, self.home)
+                self.assertEqual(generated['future_root'], source['future_root'])
+                derived = generated['models'][-2]
+                self.assertEqual(derived['future_nested'], source['models'][0]['future_nested'])
+                derived['future_nested']['keep'].append('y')
+                self.assertEqual(generated['models'][:-2], source['models'])
+                self.assertEqual(module.official_source(profile), source)
 
     def test_source_integrity_and_missing_file_errors(self):
         with patch.object(module, 'SOURCE_DIR', self.home):
@@ -269,13 +275,13 @@ class OfficialAssemblyTests(unittest.TestCase):
     def test_card_invariants_fail_without_overwriting_output(self):
         path = self.home / 'kimi.config.toml'
         original = path.read_text()
-        for old, new in [('"k3"','"kimi-k3"'), ('"max"','"high"'),
+        for old, new in [('"k3.1-pro"','"k3"'), ('"max"','"high"'),
                          ('1048576','1048577'), ('1048576','true'),
                          ('786432','786433'), ('786432','true'),
                          ('786432','0'), ('/model-catalogs/kimi.json','/wrong.json')]:
             with self.subTest(new=new):
                 path.write_text(original.replace(old,new))
-                with self.assertRaisesRegex(ValueError, 'kimi:.*selected slug k3'):
+                with self.assertRaisesRegex(ValueError, r'kimi:.*selected slug k3\.1-pro:'):
                     module.assemble(NATIVE, 'kimi', self.home)
         path.write_text(original)
 
@@ -299,7 +305,7 @@ class OfficialAssemblyTests(unittest.TestCase):
     def test_dry_run_native_validation_no_output_writes(self):
         output = self.home / 'not-created'
         with patch.object(module, 'native_models', return_value={}) as parser:
-            profiles = ['kimi', 'mimo', 'qwen', 'qwen-flash', 'hy-flash', 'minimax-flash']
+            profiles = ['kimi', 'kimi-flash', 'mimo', 'qwen', 'qwen-flash', 'hy-flash', 'minimax-flash']
             self.assertEqual(module.write_targets(NATIVE, profiles, True, self.home, output), len(profiles))
         self.assertEqual(parser.call_count, len(profiles))
         self.assertFalse(output.exists())
@@ -564,7 +570,7 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             self.assertFalse((self.home / f'model-catalogs/{profile}.json').exists())
         self.assertEqual({p.stem for p in (self.home/'model-catalogs').glob('*.json')}, set(module.DEFAULT_PROFILES))
-        self.assertEqual(len(module.DEFAULT_PROFILES), 14)
+        self.assertEqual(len(module.DEFAULT_PROFILES), 15)
         all_files={p:p.read_bytes() for p in self.home.rglob('*') if p.is_file()}
         second=self.run_sync(); self.assertEqual(second.returncode,0,second.stderr)
         self.assertEqual(business_config.read_bytes(), business_bytes)

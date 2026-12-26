@@ -141,8 +141,8 @@ class RequestContracts(unittest.TestCase):
                         route=shim.load_routes()[0]
                         for k in ('native_agent_request_flatten','native_agent_response_restore'):self.assertEqual(route[k],flags.get(k,False))
         routes=json.loads((ROOT/'codex-agent/shim-routes.json').read_text())['routes']
-        self.assertEqual({r['endpoint_id'] for r in routes if r['native_agent_request_flatten']},{'kimi'})
-        self.assertEqual({r['endpoint_id'] for r in routes if r['native_agent_response_restore']},{'kimi','mimo-flash'})
+        self.assertEqual({r['endpoint_id'] for r in routes if r['native_agent_request_flatten']},{'kimi','kimi-flash'})
+        self.assertEqual({r['endpoint_id'] for r in routes if r['native_agent_response_restore']},{'kimi','kimi-flash','mimo-flash'})
         self.assertTrue(all(r['agent_message_fix'] for r in routes))
 
 
@@ -627,7 +627,7 @@ class SevenRouteEquivalence(unittest.TestCase):
             loader=importlib.machinery.SourceFileLoader('saved_baseline_shim',str(path));spec=importlib.util.spec_from_loader(loader.name,loader);old=importlib.util.module_from_spec(spec);loader.exec_module(old)
             current=shim
             for route in routes:
-                if route['endpoint_id'] in ('kimi','mimo-flash'):continue
+                if route['endpoint_id'] in ('kimi','kimi-flash','mimo-flash'):continue
                 self.assertFalse(route['native_agent_request_flatten']);self.assertFalse(route['native_agent_response_restore'])
                 for encoding in ('','gzip'):
                     results=[]

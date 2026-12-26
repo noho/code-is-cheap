@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE_IDS = {'ds-flash':'deepseek', 'glm':'glm', 'glm-flash':'glm_flash', 'kimi':'kimi',
+PROFILE_IDS = {'ds-flash':'deepseek', 'glm':'glm', 'glm-flash':'glm_flash', 'kimi':'kimi', 'kimi-flash':'kimi_flash',
                'mimo':'mimo', 'mimo-fast':'mimo_fast', 'mimo-flash':'mimo_flash', 'minimax':'minimax',
                'minimax-flash':'minimax_flash', 'qwen':'qwen', 'qwen-flash':'qwen_flash',
                'hy':'hy', 'hy-flash':'hy_flash'}
@@ -442,8 +442,10 @@ class OfficialRuntimeTests(unittest.TestCase):
     def test_hy_guardian_error(self):self.approval_case('hy','error')
 
     def test_kimi_native_logical_wire_separation(self):
-        f=self.fixture('kimi','kimi'); self.check_success(f,f.run())
-        self.assertEqual(f.ingress()[0]['body']['model'],'k3')
+        for profile, model in [('kimi', 'k3.1-pro'), ('kimi-flash', 'k3.2-flash')]:
+            with self.subTest(profile=profile):
+                f=self.fixture(profile,profile); self.check_success(f,f.run())
+                self.assertEqual(f.ingress()[0]['body']['model'],model)
 
     def test_mimo_native_default_host_lite_read_write(self):
         f=self.fixture('mimo','mimo'); self.check_success(f,f.run())

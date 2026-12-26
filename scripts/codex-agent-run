@@ -15,12 +15,12 @@ readonly DEFAULT_AGENT_TOOLS_FILE="$HOME/.config/zsh/agent-tools.zsh"
 usage() {
   cat <<'EOF'
 Usage:
-  codex-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|qwen-flash|kimi|glm|glm-flash|hy|hy-flash|minimax|minimax-flash|magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business|business-x|business-max> [options] --prompt <text>
+  codex-agent-run --provider <ds-flash|mimo|mimo-fast|mimo-flash|qwen|qwen-flash|kimi|kimi-flash|glm|glm-flash|hy|hy-flash|minimax|minimax-flash|magnitude|gpt-6-astra|gpt-6-astra-x|gpt-6-astra-max|gpt-6-sol|gpt-6-sol-x|gpt-6-sol-max|gpt-6-luna|business|business-x|business-max> [options] --prompt <text>
   codex-agent-run --provider <provider> [options] --prompt-file <path>
   printf '%s' '<prompt>' | codex-agent-run --provider <provider> [options]
 
 Required:
-  --provider <name>          Codex profile: ds-flash, mimo, mimo-fast, mimo-flash, qwen, qwen-flash, kimi,
+  --provider <name>          Codex profile: ds-flash, mimo, mimo-fast, mimo-flash, qwen, qwen-flash, kimi, kimi-flash,
                              glm, glm-flash, hy (alias hunyuan), hy-flash, minimax, minimax-flash, magnitude, gpt-6-astra, gpt-6-astra-x, gpt-6-astra-max, gpt-6-sol, gpt-6-sol-x, gpt-6-sol-max, gpt-6-luna,
                              business (alias biz), business-x, or business-max.
 
@@ -239,7 +239,7 @@ while (( $# > 0 )); do
       shift
       ;;
     --list-providers)
-      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max
+      printf '%s\n' ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi kimi-flash glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max
       exit 0
       ;;
     -h|--help)
@@ -289,6 +289,10 @@ case "$provider" in
     ;;
   kimi)
     runner="kimi_codex"
+    ;;
+  kimi-flash)
+    provider="kimi-flash"
+    runner="kimi-flash_codex"
     ;;
   glm)
     runner="glm_codex"

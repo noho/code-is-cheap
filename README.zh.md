@@ -146,7 +146,9 @@ bash install-code-is-cheap.sh
 - `override`：可选的覆盖连接，沿用 provider/runtime 层级。覆盖必须**同时填写这三个字段**，避免新云商沿用旧云商的 key。其他 runtime/provider 保持默认连接；删除该 runtime 的 override 即可恢复。
 - 缺少文件或某个 runtime 连接时使用程序默认资源。云端启动仍需要有效连接中的非空 key，不能从备份节点或继承的环境变量补充。空字符串不表示继承。
 
-**已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）；若要直接启动新增的 `minimax-flash`、`qwen-flash`、`hy-flash`，还要添加包含非空 `api_key` 的连接条目。端点 URL 相同时，可复用对应父 provider 的 API key；分类器 sibling 查找本身从不读取 sibling key。私有 flash 条目若保持工厂默认，其 key 为空，仍可提供分类器模型，但直接启动需要有效非空 key。
+**已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）。对于 Kimi，请将 `default.kimi.codex.upstream_model` 从 `kimi-k3` 更新为 `k3.1-pro`，将 `default.kimi.claude.upstream_model` 从 `kimi-k3[1m]` 更新为 `k3.1-pro[1m]`。删除 `default.kimi` 也可恢复工厂默认模型，同时会恢复默认 URL 和空 key。如果旧版 Kimi 会话记录的逻辑模型是 `k3`，直接运行 `codex resume <session-id>` 恢复会话后仍会使用 `k3`，因为 shim 已不再改写 `k3`，而网关仍接受该模型名。要切换到 `k3.1-pro`，请运行 `kimi_codex resume <session-id>` 恢复会话，或新建 Kimi 会话。
+
+若要直接启动新增的 `kimi-flash`、`minimax-flash`、`qwen-flash`、`hy-flash`，还要添加包含非空 `api_key` 的连接条目。端点 URL 相同时，可复用对应父 provider 的 API key；分类器 sibling 查找本身从不读取 sibling key。私有 flash 条目若保持工厂默认，其 key 为空，仍可提供分类器模型，但直接启动需要有效非空 key。
 
 临时停用单个 runtime 的覆盖时，可将 `override.ds-flash.codex` 改名为 `override.ds-flash.codex-bak` 或任意其他未识别的 runtime 名称，例如 `override.ds-flash.saved`。同级 `claude` 和其他 provider 的覆盖保持激活。停用某个 provider 的覆盖时，可将 `override.ds-flash` 改名为未识别的名称，例如 `override.ds-flash-bak` 或 `override.overrideds-flash-bak`。停用全部覆盖时，将根节点 `override` 改名为 `overridexxx`，保留 `default`。空的 override-provider 对象（`"ds-flash": {}`）或所有 runtime 名称均未识别的对象都不提供任何覆盖。受影响的连接回退到你完整的 default 连接三元组，缺少的连接再使用程序默认资源。恢复精确的受识别名称后，会重新校验并启用保存的覆盖；helper 不修改私有文件。
 
@@ -173,7 +175,7 @@ bash install-code-is-cheap.sh
 
 对于云端 provider，Claude 启动时读取一份连接快照，只将选定 token 交给 Claude 进程，不放进 argv/settings JSON。Codex 云端保留逻辑模型卡/catalog 和 loopback provider ID；shim 每次请求读取一致的 URL/模型/key 快照，将普通逻辑模型和 `codex-auto-review` 映射到配置的上游模型，并自行添加选定 Bearer token。普通流式请求不会被缓冲，guardian 的重试行为单独保留。拒绝上游重定向，避免向其他地址转发 key。云端连接修改后下一次请求直接生效，无需 sync 或重启服务，App 会话也适用。
 
-Claude 启动器清除继承的 `CLAUDE_CODE_AUTO_MODE_MODEL`，并在 `--settings` 的 `env` 中设置该变量。自动模式分类器默认使用本次启动的模型，`magnitude` 使用动态发现的模型。仅当双方实际生效的 Claude `base_url` 字符串完全相同时，`mimo`、`glm`、`qwen`、`hy`、`minimax` 才分别使用 `mimo-flash`、`glm-flash`、`qwen-flash`、`hy-flash`、`minimax-flash` 的 Claude `upstream_model`（默认为 `mimo-v2.6-flash[1m]`、`glm-5.3-flash`、`qwen3.8-flash[1m]`、`hy4-flash`、`MiniMax-M3.1-Flash[1m]`）。`mimo-fast` 及其他没有 flash sibling 的 provider 保留自身模型。sibling 查找仅使用 sibling 实际生效的 `upstream_model` 和精确的 `base_url` 匹配；查找本身既不要求也不使用 sibling 的 API key，鉴权仍使用所选 provider 的令牌。严格的 `override` 校验仍要求每个云端 override 提供非空 `api_key`，因此当父 provider 与其 flash sibling 都通过 `override` 配置时，两项都必须填写 key。
+Claude 启动器清除继承的 `CLAUDE_CODE_AUTO_MODE_MODEL`，并在 `--settings` 的 `env` 中设置该变量。自动模式分类器默认使用本次启动的模型，`magnitude` 使用动态发现的模型。仅当双方实际生效的 Claude `base_url` 字符串完全相同时，`mimo`、`glm`、`kimi`、`qwen`、`hy`、`minimax` 才分别使用 `mimo-flash`、`glm-flash`、`kimi-flash`、`qwen-flash`、`hy-flash`、`minimax-flash` 的 Claude `upstream_model`（默认为 `mimo-v2.6-flash[1m]`、`glm-5.3-flash`、`k3.2-flash[1m]`、`qwen3.8-flash[1m]`、`hy4-flash`、`MiniMax-M3.1-Flash[1m]`）。`mimo-fast` 及其他没有 flash sibling 的 provider 保留自身模型。sibling 查找仅使用 sibling 实际生效的 `upstream_model` 和精确的 `base_url` 匹配；查找本身既不要求也不使用 sibling 的 API key，鉴权仍使用所选 provider 的令牌。严格的 `override` 校验仍要求每个云端 override 提供非空 `api_key`，因此当父 provider 与其 flash sibling 都通过 `override` 配置时，两项都必须填写 key。
 
 `magnitude.codex` 仍直接连接且不鉴权，`api_key` 必须为空；修改 URL 后需运行 `sync-codex-agent.sh`，模型在 CLI/App 启动时应用。`magnitude.claude` 使用配置中的 URL 和 token，并按[Magnitude 设置](#magnitude-设置)选择模型，初始 token 为 `local`。GPT/business 继续使用原有账号登录和模型卡。网关 API key 不写入 provider registry、catalog、App 配置或服务 plist；账号登录仍使用 Codex 的 auth 文件。仍清理继承的凭据环境变量；`600` 权限不隔离同用户运行的其他进程对文件的访问。
 
@@ -307,8 +309,8 @@ source ~/.zshrc
 
 | Runtime | 启动器前缀 | 命令 |
 | --- | --- | --- |
-| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`glm`、`glm-flash`、`magnitude`、`hy`、`hy-flash`、`minimax`、`minimax-flash` | `<prefix>_claude [args...]` |
-| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`glm`、`glm-flash`、`hy`、`hy-flash`、`minimax`、`minimax-flash`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business`、`business-x`、`business-max` | `<prefix>_codex [args...]` |
+| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`kimi-flash`、`glm`、`glm-flash`、`magnitude`、`hy`、`hy-flash`、`minimax`、`minimax-flash` | `<prefix>_claude [args...]` |
+| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`kimi-flash`、`glm`、`glm-flash`、`hy`、`hy-flash`、`minimax`、`minimax-flash`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business`、`business-x`、`business-max` | `<prefix>_codex [args...]` |
 | Codex app | 所有 Codex CLI 前缀 | `<prefix>_codex_app [workspace]` 或 `<prefix>_codex app [workspace]` |
 | Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<prefix>_agy [args...]` |
 
@@ -316,6 +318,8 @@ source ~/.zshrc
 
 CLI 启动命令可传入 `--title`，设置 `ClaudeAgent-DS-Flash`、`CodexAgent-GPT-6-Astra`、`AgyAgent-Neon` 这类稳定的 tmux pane title。
 Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登录态（如 Google AI Ultra / Pro 订阅），不需要在 `endpoints.json` 填 API key，也不走 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若需发送以 `/` 开头的纯字面正文，可透传 `-- --disable-slash-commands`。
+`kimi` 的 Codex 与 Claude 分别使用 `k3.1-pro` 和 `k3.1-pro[1m]`，`kimi-flash` 则分别使用 `k3.2-flash` 和 `k3.2-flash[1m]`。两者的工厂默认地址均为 `https://api.kimi.com/coding/v1`（Codex）和 `https://api.kimi.com/coding/`（Claude），Codex shim 端口分别为 8790 和 8801。
+
 `hy` 的 Claude 与 Codex 均选择 `hy4`；提供 `hy_codex`、`hy_codex_app` 与 runner 别名 `hunyuan`。Codex 工厂默认直连 `https://tokenhub.tencentmaas.com/v1`，shim 端口 8796。2026-11-05 的一次有界 native workflow 完成实际工具续接和自动安全审核；这仅是运行时集成证据，不保证可用率或模型能力。Hy 使用仓库独立编写的纯文本兼容元数据、`high` effort 和常规 1048576 / 786432 上下文及压缩配置，未实测这些容量。独立 bundled guardian 保留 native 安全元数据，沿用 direct/non-Lite 传输。`hy-flash` 的两个 runtime 均使用 `hy4-flash`（Claude 不带 `[1m]` 后缀），沿用相同的兼容元数据与上下文/压缩配置，shim 端口为 8800。
 
 `minimax` 的两个 runtime 均使用 MiniMax-M4，订阅 key 由 `endpoints.json` 中的私有 `minimax` 连接提供；工厂默认地址为 `https://api.minimax.cn/v1`（Codex，shim 端口 8797）和 `https://api.minimax.cn/anthropic`（Claude），Claude 上游模型为 `MiniMax-M4[1m]`。目录依据 MiniMax 官方文档由仓库独立编写，不是受跟踪的官方快照。它声明 low/medium/high/xhigh/max 推理档位、默认 `max`，并有意省略 `none` 档位（M4 始终推理）；同时声明 reasoning summaries、图片输入、并行工具调用、freeform apply-patch 和 `shell_command`。上下文/压缩为 524288 / 393216：官方日常推荐的 512K 窗口，并沿用其他云 profile 的 75% 压缩比例。`minimax-flash` 的 Codex 与 Claude 分别使用 `MiniMax-M3.1-Flash` 和 `MiniMax-M3.1-Flash[1m]`，沿用相同网关地址和仓库编写的兼容元数据，shim 端口为 8798。
@@ -518,7 +522,7 @@ runner 的 `AGENT_RUN_ERROR_FD` 指向仅报告 exec 前错误的内部 pipe；e
 `codex -p <agent-id>` 叠加加载——启动选卡即选择模型，会话池共享。通过目标模型请求 Codex 恢复会话时，用对应的
 launcher（如 `gpt-6-sol_codex resume <session-id>`），或显式传入 profile（如
 `codex resume -p gpt-6-sol <session-id>`）。单独执行 `codex resume <session-id>` 可能恢复会话上次选中的模型，
-不能保证使用 base config 的默认模型。十四个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、
+不能保证使用 base config 的默认模型。十五个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、`kimi-flash`、
 `mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`、`magnitude`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
 `codex-agent/profiles/` 下维护；Business 三档的 CLI 和 runner 共用独立的 CODEX_HOME（`~/.codex-agent/business`，另一账号）。
 共享 base 配置仍归本机管理，只有带标记的 provider 注册块由本仓库管理。
@@ -570,7 +574,8 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `ds-flash` | `deepseek-flash` | api.deepseek.com | 8788 | 改模型名 + 原生 Agent 消息适配 + 目录补丁 |
 | `glm` | `glm-5.4` | open.bigmodel.cn | 8789 | 改模型名 + 派生目录 |
 | `glm-flash` | `glm-5.3-flash` | open.bigmodel.cn | 8795 | 改模型名 + 派生目录 |
-| `kimi` | `k3` | api.kimi.com | 8790 | + 目录补丁 |
+| `kimi` | `k3.1-pro` | api.kimi.com | 8790 | + 派生目录 |
+| `kimi-flash` | `k3.2-flash` | api.kimi.com | 8801 | + 派生目录 |
 | `mimo` | `mimo-v2.6-pro` | token-plan-cn.xiaomimimo.com | 8791 | + 目录补丁 + `json_object` 降级 |
 | `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | api.xiaomimimo.com | 8794 | + 目录补丁 + `json_object` 降级 |
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + 目录补丁 + `json_object` 降级 |
@@ -592,9 +597,9 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `business-x` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | xhigh 推理，CLI、runner 和 App |
 | `business-max` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | max 推理，CLI、runner 和 App |
 
-十三条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`magnitude` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
+十四条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`kimi-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`magnitude` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
 
-兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 同时启用两者，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。Kimi 请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
+兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 和 Kimi Flash 均启用两个 namespace 开关，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。两条 Kimi 路由的请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
 
 云端凭据来自私有连接 JSON，由 shim 添加；`magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，Business 使用 `~/.codex-agent/business/` 下的独立登录，xhigh 和 max 的 App 各自维护登录副本。
 
@@ -615,8 +620,8 @@ launchd plist，并重新加载已有服务。`restart` 只重启现有 plist，
 仓库模板中的本机路径写作 `@HOME@`，由同步脚本在安装时替换为实际 home（Codex 只接受绝对路径）。
 
 模型卡只承载模型差量（model、`model_provider`、reasoning effort、上下文/compact 窗口、`web_search`、
-`model_catalog_json`）。十四个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
-写入共享 base，使恢复会话时可以解析历史 provider。`glm-flash`、`mimo-fast`、`mimo-flash`、`qwen-flash`、`hy-flash` 和 `minimax-flash` 各有独立 provider ID 与 shim 端口。旧会话使用的共用 `glm`、`mimo`、`qwen`、`hy` 或 `minimax` ID 无法识别其创建时的具体变体；这些 ID 保留普通主 provider 路由。退役的 provider ID 也要在注册表中保留最后可用的路由；
+`model_catalog_json`）。十五个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
+写入共享 base，使恢复会话时可以解析历史 provider。`glm-flash`、`kimi-flash`、`mimo-fast`、`mimo-flash`、`qwen-flash`、`hy-flash` 和 `minimax-flash` 各有独立 provider ID 与 shim 端口。旧会话使用的共用 `glm`、`mimo`、`qwen`、`hy` 或 `minimax` ID 无法识别其创建时的具体变体；这些 ID 保留普通主 provider 路由。退役的 provider ID 也要在注册表中保留最后可用的路由；
 删除 ID 会让记录该 ID 的历史会话无法恢复。政策（沙箱、审批、env 策略、`service_tier` 等）与 Codex 本体和
 ChatGPT 桌面端写入的机器本地状态（`[projects.*]` trust、`[hooks.state]`、`[mcp_servers.*]`、`[plugins.*]`、
 `[marketplaces.*]`、`[tui.*]`、`[desktop]` 以及 `notify` 等根键）都留在共享 home 的 base `config.toml` 里。
@@ -624,10 +629,10 @@ ChatGPT 桌面端写入的机器本地状态（`[projects.*]` trust、`[hooks.st
 同步时整文件覆盖。要给单个模型改设置，改仓库里那张卡再同步即可
 （layering 让卡上的键压过 base）。
 
-`model-catalogs/<id>.json` 仍是**生成型产物，不入仓库**。九个云端 profile 使用按字节校验的
+`model-catalogs/<id>.json` 仍是**生成型产物，不入仓库**。十个云端 profile 使用按字节校验的
 [官方来源快照](codex-agent/catalog-sources/README.md)，保留完整源元数据和指令；每个追加独立取得的
-native guardian，派生 profile 还会追加派生身份，云端会话不再使用 GPT donor。`glm`、`glm-flash` 和 `qwen` 是用户明确授权、基于受跟踪快照的派生身份：`glm` 与 `glm-flash` 从官方 `glm-5.3` 分别派生 `glm-5.4` 和 `glm-5.3-flash`，`qwen` 从官方 `qwen3.8-max` 派生 `qwen4-max`。每次派生只深拷贝 donor 并修改 slug、display_name 与 description；仓库不声明存在官方 `glm-5.4`、`glm-5.3-flash` 或 `qwen4-max` 快照，GLM Flash 也不切换到 Turbo。`qwen-flash` 直接映射受跟踪的官方 `qwen3.8-flash` 条目。Kimi 模型卡和 shim 逻辑 slug 为 `k3`，endpoint 管理的 URL/key/上游模型仍独立。
-Qwen 与 Qwen Flash 上下文 **983616**、压缩阈值 **737712**，保留源里缺失的最大窗口；Claude 启动器对两者同样使用 **737712** 压缩窗口。其它云端卡仍为 1048576/786432。这九个默认 effort 都是 **max**，官方支持列表和默认等级完整保留。MiMo 快照未列 max（用户报告官方确认支持），Qwen 的两个 profile 均只列 low/medium/xhigh；生成器给出信息提示。模拟请求转发不证明厂商接受。Hy、Hy Flash、MiniMax 与 MiniMax Flash 独立使用上文的仓库自编兼容条目，其 effort 设置（Hy/Hy Flash 为 `high`，MiniMax/MiniMax Flash 为 `max`）和 guardian 传输不改变这些官方来源；两个 MiniMax profile 都没有随仓库跟踪的官方来源文件或 hash，其条目依据 MiniMax 官方文档逐字段手工整理。
+native guardian，派生 profile 还会追加派生身份，云端会话不再使用 GPT donor。五个 profile 使用用户明确授权的派生身份。`glm` 与 `glm-flash` 从官方 `glm-5.3` 分别派生 `glm-5.4` 和 `glm-5.3-flash`。`kimi` 与 `kimi-flash` 从官方 `k3` 分别派生 `k3.1-pro` 和 `k3.2-flash`。`qwen` 从官方 `qwen3.8-max` 派生 `qwen4-max`。每次派生只深拷贝 donor 并修改 slug、display_name 与 description。仓库不声明这五个派生模型有官方快照。GLM Flash 不切换到 Turbo。`qwen-flash` 直接映射受跟踪的官方 `qwen3.8-flash` 条目。endpoint 独立于模型卡和 shim 管理 URL、key 和上游模型。
+Qwen 与 Qwen Flash 上下文 **983616**、压缩阈值 **737712**，保留源里缺失的最大窗口；Claude 启动器对两者同样使用 **737712** 压缩窗口。其它云端卡仍为 1048576/786432。这十个默认 effort 都是 **max**，官方支持列表和默认等级完整保留。MiMo 快照未列 max（用户报告官方确认支持），Qwen 的两个 profile 均只列 low/medium/xhigh；生成器给出信息提示。模拟请求转发不证明厂商接受。Hy、Hy Flash、MiniMax 与 MiniMax Flash 独立使用上文的仓库自编兼容条目，其 effort 设置（Hy/Hy Flash 为 `high`，MiniMax/MiniMax Flash 为 `max`）和 guardian 传输不改变这些官方来源；两个 MiniMax profile 都没有随仓库跟踪的官方来源文件或 hash，其条目依据 MiniMax 官方文档逐字段手工整理。
 
 DS/GLM/Kimi/Qwen guardian 使用 direct 且关闭 Lite；MiMo 保留 native Code Mode/Responses Lite 和
 `additional_tools`。Native 0.162.1 的 `code_mode_host` 为 stable、默认 true，保持不显式设置，
@@ -678,7 +683,7 @@ python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.
 端点不存在。此时按来源模型使用 `--drop-reasoning-model`：只删除这些模型的 reasoning 记录，保留对话和工具历史。
 被删记录中的内部推理及推理摘要不再出现在修复后的会话中，但仍保留在带时间戳的备份里。
 参数精确匹配 `turn_context` 记录的逻辑模型名，而非 endpoint 的上游 wire 模型名或 profile 别名。
-示例同时覆盖当前 Kimi `k3`、旧 Kimi `kimi-k3` 和 MiMo `mimo-v2.6-pro`；没有匹配项时工具会警告。
+示例同时覆盖旧版 Kimi 的 `k3`、`kimi-k3` 和 MiMo `mimo-v2.6-pro`；没有匹配项时工具会警告。
 修复后的 rollout 和备份均收紧为仅所有者可访问（原文件允许所有者写入时为 `0600`）。
 再次运行相同修复命令应显示零条命中。恢复后的线程能否使用所选 provider 仍由 Codex 决定；
 删除 reasoning 并不能让原线程接受跨 provider 输入。
@@ -910,6 +915,7 @@ codex-agent/
     hy/config.toml
     hy-flash/config.toml
     kimi/config.toml
+    kimi-flash/config.toml
     mimo/config.toml
     mimo-fast/config.toml
     mimo-flash/config.toml

@@ -58,6 +58,7 @@ AUTO_MODE_FLASH_SIBLINGS = {
     "glm": "glm-flash",
     "qwen": "qwen-flash",
     "hy": "hy-flash",
+    "kimi": "kimi-flash",
     "minimax": "minimax-flash",
 }
 
