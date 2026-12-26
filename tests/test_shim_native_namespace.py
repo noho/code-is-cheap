@@ -16,7 +16,8 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -236,9 +237,58 @@ class ServiceContracts(unittest.TestCase):
                 status,headers,out=call(port,request(),encoding);self.assertEqual(status,200);self.assertNotIn('Content-Length',headers);self.assertNotIn('Keep-Alive',headers);self.assertEqual(headers['X-Kept'],'yes')
                 self.assertEqual(json.loads(out),{ 'output':[{**json.loads(payload)['output'][0],'namespace':'multi_agent_v1'}]})
                 sent={'gzip':gzip.decompress,'deflate':zlib.decompress}.get(encoding,lambda x:x)(seen[0][2]);self.assertEqual(json.loads(sent)['tools'][0]['name'],'spawn_agent')
-        with tempfile.TemporaryDirectory() as tmp,patch.object(shim,'FAILED_DIR',tmp):
-            with service(lambda h,b,n:reply(h,b'{"error":"upstream"}','application/json','gzip',status=429)) as (port,seen):
-                status,headers,body=call(port,request());self.assertEqual(status,429);self.assertEqual(body,b'{"error":"upstream"}');self.assertEqual(headers['Content-Encoding'],'gzip')
+        error = gzip.compress(b'{"error":"upstream"}')
+        with patch.object(shim.Handler, '_dump') as dump:
+            with service(lambda h,b,n:reply(h,error,'application/json','gzip',status=429)) as (port,seen):
+                for model in ('test', 'codex-auto-review'):
+                    status, headers, body = call(port, {**request(), 'model': model})
+                    self.assertEqual((status, body, headers['Content-Encoding']), (429, error, 'gzip'))
+            self.assertEqual(len(seen), 2)
+            self.assertEqual([c.args[0] for c in dump.call_args_list if c.kwargs.get('kind') == 'resp'],
+                             [error, error])
+
+    def test_ordinary_http_errors_relay_once_without_capturing_response(self):
+        quota = b'{"error":"quota exhausted","detail":"PRIVATE_RESPONSE"}'
+        cases = [(302, b'redirect'), (400, b''), (401, b'auth'), (403, b'denied'),
+                 (429, quota), (502, b'\xff' * 9000), (503, gzip.compress(quota))]
+        for restore in (False, True):
+            # Flags off with native descriptors, or flags on with an empty map and model alias.
+            raw = enc({**request(), 'tools': []} if restore else request())
+            for status, data in cases:
+                with self.subTest(restore=restore, status=status):
+                    h = Mock(spec=shim.Handler)
+                    h.route = {'port': 0, 'endpoint_id': 'offline', 'from': 'guardian', 'to': 'test',
+                               'native_agent_response_restore': restore, 'native_agent_request_flatten': restore}
+                    h.command, h.path, h._summary = 'POST', '/responses', shim.Handler._summary
+                    h.headers = {'Content-Length': str(len(raw)), 'Authorization': 'Bearer CLIENT_PRIVATE'}
+                    h.rfile, h.wfile = io.BytesIO(raw), io.BytesIO()
+                    headers = {'Content-Length': str(len(data)), 'Keep-Alive': 'timeout=1', 'Retry-After': '42'}
+                    if status == 503:
+                        headers['Content-Encoding'] = 'gzip'
+                    stream = Mock(wraps=io.BytesIO(data))
+                    error = HTTPError('http://offline.invalid', status, 'error', headers, stream)
+                    with patch.object(shim, 'endpoint_module') as endpoint, patch.object(shim, 'upstream_open', side_effect=error) as opening:
+                        endpoint.return_value.connection.return_value = {
+                            'base_url': 'http://offline.invalid', 'api_key': 'KEY_PRIVATE',
+                            'upstream_model': 'remote' if restore else 'test'}
+                        shim.Handler._handle(h)
+                    opening.assert_called_once()
+                    req = opening.call_args.args[0]
+                    self.assertEqual(req.get_header('Authorization'), 'Bearer KEY_PRIVATE')
+                    self.assertEqual(json.loads(req.data)['model'], 'remote' if restore else 'test')
+                    stream.read.assert_called_once_with()
+                    stream.read1.assert_not_called()
+                    h.send_response.assert_called_once_with(status)
+                    expected = {'Retry-After': '42', 'Connection': 'close'}
+                    if status == 503:
+                        expected['Content-Encoding'] = 'gzip'
+                    self.assertEqual(dict(c.args for c in h.send_header.call_args_list), expected)
+                    self.assertEqual(h.wfile.getvalue(), data)
+                    h._log.assert_any_call(f'  ^ status={status} stream=http{status} relayed={len(data)}B completed=False')
+                    self.assertNotIn('PRIVATE', str(h._log.call_args_list))
+                    h._dump.assert_any_call(req.data, str(status))
+                    for c in h._dump.call_args_list:
+                        self.assertEqual(c.args[0], b'' if c.kwargs.get('kind') == 'resp' else req.data)
 
     def test_request_failures_zero_upstream_and_safe_error(self):
         for change in ('collision','metadata','choice'):
@@ -263,7 +313,7 @@ class ServiceContracts(unittest.TestCase):
 
 
 def transport_tree(source, *, archived=False):
-    """Apply the expected routing delta to the pinned archives before comparing transport."""
+    """Apply only the expected routing and buffered relay changes to the archives."""
     if archived:
         source = source.decode().replace(
             'selected = endpoint_module().connection(route["endpoint_id"], "codex", require_key=True)',
@@ -276,6 +326,15 @@ def transport_tree(source, *, archived=False):
             '                target = module.auto_mode_model(snapshot, route["endpoint_id"], "codex", target)\n'
             '            source = route["from"] if guardian else route["to"]',
         )
+        for before, after in (
+            ('if guardian or (native_map and not (200 <= resp.status < 300)):',
+             'if guardian or not (200 <= resp.status < 300):'),
+            ('            head.extend(data[:8192])',
+             '            if guardian or native_map:\n                head.extend(data[:8192])'),
+        ):
+            if source.count(before) != 1:
+                raise AssertionError(f'Expected one archived relay statement: {before}')
+            source = source.replace(before, after, 1)
     tree = ast.parse(source)
     # Exclude the module description and route display text, retaining server startup.
     if ast.get_docstring(tree):
@@ -558,10 +617,11 @@ class ObserverPassthroughContracts(unittest.TestCase):
 
     def test_passthrough_http_error_is_returned_and_recorded_without_body_or_headers(self):
         response=b'upstream rejection'
-        # Compare the original handler's error semantics, including its body.
+        # Both handlers must return the actual upstream body.
         with patch.object(shim.Handler,'_dump'),patch.object(shim.Handler,'_log'):
             with service(lambda h,b,n:reply(h,response,'text/plain',status=429)) as (port,seen):
                 baseline=self.raw_call(port,'POST',b'not-json')
+                self.assertEqual((baseline[0], baseline[2]), (429, response))
         with self.observed_service(lambda h,b,n:reply(h,response,'text/plain',status=429)) as (port,seen,wire,metadata,module):
             status,headers,out=self.raw_call(port,'POST',b'not-json')
             self.assertEqual((status,out),(baseline[0],baseline[2]))
@@ -670,7 +730,10 @@ class SevenRouteEquivalence(unittest.TestCase):
                                 status,headers,out=call(port,doc,encoding)
                                 decoder={'gzip':gzip.decompress}.get(encoding,lambda b:b)
                                 results.append((status,out,decoder(seen[0][2]),{k:v for k,v in headers.items() if k not in ('Server','Date')}))
-                    self.assertEqual(results[0],results[1],route['endpoint_id'])
+                    old_status, old_body, old_request, old_headers = results[0]
+                    self.assertEqual(old_status, upstream_status)
+                    self.assertEqual(old_body, b'' if upstream_status == 429 else data)
+                    self.assertEqual(results[1], (old_status, data, old_request, old_headers), route['endpoint_id'])
 
 
 
