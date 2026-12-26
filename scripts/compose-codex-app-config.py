@@ -75,7 +75,8 @@ def apply_scalars(header: str, overrides: dict[str, str]) -> str:
 
 
 def compose_text(shared_text: str, base_text: str, card_text: str, card_name: str,
-                 magnitude_options: str | None = None, magpie_model: str | None = None) -> str:
+                 magnitude_options: str | None = None, magpie_model: str | None = None,
+                 *, bootstrap: bool = False) -> str:
     base_header, base_sections = split_sections(base_text)
     _, shared_sections = split_sections(shared_text)
 
@@ -88,8 +89,9 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
         card_sections = {}
         overrides = {"model_provider": '"magpie"', "model": json.dumps(magpie_model, ensure_ascii=False)}
         # These inherited scalar overrides shadow the provider's live catalog.
-        stale = {"model_catalog_json", "model_context_window", "model_auto_compact_token_limit",
-                 "model_reasoning_effort"}
+        stale = {"model_catalog_json", "model_catalog_url", "model_context_window", "model_auto_compact_token_limit"}
+        if bootstrap:
+            stale.add("model_reasoning_effort")
         base_header = "\n".join(line for line in base_header.splitlines()
                                 if not ((m := KEY_RE.match(line.strip())) and m[1] in stale))
     else:
@@ -233,11 +235,13 @@ def main() -> int:
     if not shared_path.is_file():
         ap.error(f"shared base config missing: {shared_path}; run sync-codex-agent.sh")
     shared_text = shared_path.read_text()
-    base_text = out_path.read_text() if out_path.exists() else shared_text
+    bootstrap = not out_path.exists()
+    base_text = shared_text if bootstrap else out_path.read_text()
     card_text = Path(args.card).read_text()
 
     try:
-        text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options, args.magpie_model)
+        text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options, args.magpie_model,
+                            bootstrap=bootstrap)
     except ValueError as exc:
         ap.error(str(exc))
     if args.magnitude_options or args.magpie_model:

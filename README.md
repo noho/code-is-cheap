@@ -429,28 +429,36 @@ magpie_codex resume "$SESSION_ID" -m 'provider/another/model'
 magpie_codex_app --model 'provider/model' "$PWD"
 ```
 
-Set `SESSION_ID` to the saved session ID. Use exact gateway model IDs, including all slashes.
+Set `SESSION_ID` to the saved session ID. Codex CLI validates explicit `-m` and `--model` values
+natively, including aliases. For `MAGPIE_MODEL` and explicit Claude or App choices, use exact
+gateway IDs, including all slashes. Hidden models are allowed if the API supports them.
 For new and resumed chats, an explicit model wins over `MAGPIE_MODEL`. Otherwise the launcher
 uses the highest-priority visible gateway model, keeping gateway order for ties.
 Codex resume without a model uses this launcher default. Pass `-m` to resume with a specific model.
 Codex can save TUI preferences, the last model and reasoning effort in `~/.codex/magpie.config.toml`.
 The launcher leaves that file intact and supplies the default with `--model` when needed.
-The App keeps its own preferences and takes only the provider and selected model from the launcher.
+The App starts without the CLI's reasoning default. Relaunching refreshes the provider and startup
+model, keeps the App's saved reasoning effort and other preferences, and clears stale catalog overrides.
 
 Claude uses its own `/v1/models` list and the gateway root. For this launch only, `magpie_claude`
-overrides saved credentials, custom headers and cloud switches with local settings and the public
-`magpie-claude` marker. It reserves `--settings` for these overrides and leaves your settings files unchanged.
+disables any user or project `apiKeyHelper` and overrides saved credentials, custom headers and cloud
+switches with local settings and the public `magpie-claude` marker. It reserves `--settings` for these
+overrides and leaves your settings files unchanged.
+All three Magpie launchers add `127.0.0.1` to `NO_PROXY` and `no_proxy` for that launch, preserving
+existing exemptions and proxy settings.
 Codex uses Responses under `/v1` and loads `/v1/codex/models` natively for `/model`.
 All models share provider `magpie`. CLI sessions use `~/.codex`. All Magpie App models share
 `~/.codex-agent/app-data/magpie/home`, separate from the CLI and Business.
 
 If the gateway is unavailable, start it manually and retry. Keep static `model_catalog_json`
 settings in their owning profiles. A shared static catalog blocks the Magpie CLI launch.
+Codex CLI and App launchers check the Magpie provider against the managed registry before discovery.
 Sync refuses to overwrite an existing `model_providers.magpie` outside its managed block.
 
 On upgrade, `sync-agent-tools.sh` removes the obsolete history repair tool only if it is a
 standalone regular file matching the repository's previous SHA-256 checksum. Modified files,
-links, saved sessions and existing backups are left alone.
+links, saved sessions and existing backups are left alone. Restoring an older backup skips the
+retired `~/.local/bin/repair-codex-reasoning-history.py` and leaves any local copy in place.
 
 ### Magnitude setup
 

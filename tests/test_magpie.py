@@ -150,6 +150,26 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             self.assertEqual(out.read_text(), 'model = "keep"\n')
         self.assertFalse(self.trace.exists())
 
+    def test_incompatible_provider_rejected_before_discovery(self):
+        prefix, route = self.base.read_text().split("[model_providers.magpie]", 1)
+        actor = 'http_headers = { x-openai-actor-authorization = "magpie" }'
+        for key, replacement in (
+            ('wire_api = "responses"', 'wire_api = "chat"'),
+            ('supports_websockets = false', 'supports_websockets = true'),
+            ('supports_websockets = false', 'supports_websockets = 0'),
+            ('requires_openai_auth = false', 'requires_openai_auth = true'),
+            (actor, ''), (actor, actor.replace('"magpie"', '"other"')),
+            (actor, actor + '\nenv_key = "OPENAI_API_KEY"'),
+            (actor, actor + '\nquery_params = { extra = "value" }'),
+        ):
+            with self.subTest(replacement=replacement):
+                bad = prefix + "[model_providers.magpie]" + route.replace(key, replacement, 1)
+                self.base.write_text(bad)
+                for launcher in ("magpie_codex", "magpie_codex_app"):
+                    self.assertIn("Magpie profile", self.launch(launcher, fail=True))
+                self.assertEqual(self.base.read_text(), bad)
+        self.assertFalse(self.trace.exists())
+
     def test_launch_defaults_are_local_and_help_needs_no_gateway(self):
         result = self.launch("magpie_codex", "--full-access", "prompt", "--", "--model", "literal")
         self.assertEqual(result["args"], ["--dangerously-bypass-approvals-and-sandbox",
@@ -181,7 +201,7 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             doc = tomllib.loads(config.read_text())
             self.assertEqual((doc["model_provider"], doc["model"]), ("magpie", model))
             self.assertEqual(doc["sandbox_mode"], "workspace-write")
-            self.assertTrue({"model_catalog_json", "model_context_window", "model_reasoning_effort"}.isdisjoint(doc))
+            self.assertTrue({"model_catalog_json", "model_catalog_url", "model_context_window"}.isdisjoint(doc))
             route = doc["model_providers"]["magpie"]
             self.assertEqual(route["model_catalog_url"], ORIGIN + "/v1/codex/models")
             self.assertEqual(route["base_url"], ORIGIN + "/v1")
@@ -190,9 +210,13 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             self.assertEqual(route["http_headers"], {"x-openai-actor-authorization": "magpie"})
             self.assertFalse((app / "auth.json").exists())
             if not args:
-                with config.open("a") as f:
-                    f.write('\n[desktop]\nkeep = true\n')
+                self.assertNotIn("model_reasoning_effort", doc)
+                saved = config.read_text().replace('model_provider = "magpie"', 'model_provider = "old"')
+                saved = saved.replace(ORIGIN, "http://stale.invalid")
+                config.write_text('model_reasoning_effort = "high"\nmodel_catalog_json = "/stale"\n'
+                                  'model_catalog_url = "http://stale.invalid"\n' + saved + '\n[desktop]\nkeep = true\n')
             else:
+                self.assertEqual(doc["model_reasoning_effort"], "high")
                 self.assertTrue(doc["desktop"]["keep"])
         self.assertEqual(before, self.base.read_bytes())
         self.assertIn("model_catalog_json", self.launch("magpie_codex", fail=True))
@@ -212,7 +236,7 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
                      "ANTHROPIC_CUSTOM_HEADERS": "", "CLAUDE_CODE_USE_BEDROCK": "0",
                      "CLAUDE_CODE_USE_VERTEX": "0", "CLAUDE_CODE_USE_FOUNDRY": "0"}
         stale = {key: "1" if key.startswith("CLAUDE_") else "fixture-secret" for key in overrides}
-        original = json.dumps({"keep": True, "env": stale})
+        original = json.dumps({"keep": True, "apiKeyHelper": "fixture-secret", "env": stale})
         settings.write_text(original)
         # Magpie has no dependency on the other providers' private connections.
         private = self.home / ".config/agent-tools/endpoints.json"
@@ -220,6 +244,7 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
         private.write_text("unreadable fixture-secret")
         self.response.write_text(json.dumps({"data": [dict(id="auto"), dict(id=MODEL)]}) + "200")
         for args, default, chosen in (([], "", "auto"), ([], MODEL, MODEL),
+                                      (["-c"], "", "auto"), (["--full-access", "--resume", "saved"], MODEL, MODEL),
                                       (["--model", MODEL], "missing", MODEL), (["--model=auto"], MODEL, "auto")):
             native = self.launch("magpie_claude", *args, default=default)
             curl, headers = json.loads(self.trace.read_text())
@@ -227,7 +252,15 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             self.assertIn("Bearer magpie-claude", headers)
             self.assertIn("anthropic-version: 2023-06-01", headers)
             self.assertEqual(native["args"][0], "--settings")
-            supplied = json.loads(native["args"][1])["env"]
+            document = json.loads(native["args"][1])
+            self.assertEqual(document["apiKeyHelper"], "")
+            if "--full-access" in args:
+                self.assertEqual(document["sandbox"], {"enabled": False})
+                self.assertTrue(document["skipDangerousModePermissionPrompt"])
+                self.assertEqual(native["args"][2:], ["--permission-mode", "bypassPermissions", "--resume", "saved"])
+            else:
+                self.assertEqual(native["args"][2:], args)
+            supplied = document["env"]
             for key, value in overrides.items():
                 self.assertEqual(supplied[key], value)
                 self.assertEqual(native["env"][key], value)
@@ -240,6 +273,65 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             self.assertIn("--settings", self.launch("magpie_claude", *args, fail=True))
         self.assertFalse(self.trace.exists())
         self.assertEqual(settings.read_text(), original)
+
+    def test_magpie_clients_bypass_loopback_without_publishing_proxy_urls(self):
+        proxies = {"HTTP_PROXY": "http://user:proxy-pass@proxy.invalid",
+                   "all_proxy": "socks5://user:proxy-pass@other.invalid"}
+        self.env.update(proxies)
+        self.response.write_text(json.dumps({"models": [{"slug": MODEL, "visibility": "list"}],
+                                             "data": [{"id": MODEL}]}) + "200")
+        for upper, lower, expected_upper, expected_lower in (
+            ("", "", "127.0.0.1", "127.0.0.1"),
+            ("*", "*", "*", "*"),
+            ("one,two", "three", "one,two,127.0.0.1", "three,127.0.0.1"),
+            ("", "one,127.0.0.1", "one,127.0.0.1", "one,127.0.0.1"),
+        ):
+            self.env.update(NO_PROXY=upper, no_proxy=lower)
+            for launcher in ("magpie_codex", "magpie_codex_app", "magpie_claude"):
+                with self.subTest(launcher=launcher, upper=upper, lower=lower):
+                    native = self.launch(launcher)
+                    args = native["args"]
+                    self.assertNotIn("proxy-pass", str(args))
+                    for key, value in proxies.items():
+                        self.assertEqual(native["env"][key], value)
+                    for key, value in (("NO_PROXY", expected_upper), ("no_proxy", expected_lower)):
+                        self.assertEqual(native["env"][key], value)
+                        if launcher == "magpie_codex_app":
+                            self.assertIn(("--env", f"{key}={value}"), zip(args, args[1:]))
+                        elif launcher == "magpie_claude":
+                            self.assertEqual(json.loads(args[1])["env"][key], value)
+
+    def test_other_claude_providers_leave_api_key_helper_alone(self):
+        private = self.home / ".config/agent-tools/endpoints.json"
+        private.parent.mkdir()
+        connection = {"base_url": "https://example.invalid", "upstream_model": MODEL, "api_key": "stub"}
+        private.write_text(json.dumps({"default": {"mimo": {"claude": connection}}}))
+        private.chmod(0o600)
+        for args in ([], ["--full-access"]):
+            native = self.launch("mimo_claude", *args)
+            self.assertEqual(native["args"][0], "--settings")
+            self.assertNotIn("apiKeyHelper", json.loads(native["args"][1]))
+            for key in ("NO_PROXY", "no_proxy"):
+                self.assertNotIn(key, native["env"])
+                self.assertNotIn(key, json.loads(native["args"][1])["env"])
+
+    def test_model_support_is_independent_of_visibility(self):
+        for launcher in ("magpie_codex", "magpie_codex_app", "magpie_claude"):
+            claude = launcher == "magpie_claude"
+            key = "id" if claude else "slug"
+            rows = [{key: "disabled", "visibility": "list", "supported_in_api": False},
+                    {key: "hidden", "visibility": "hide", "supported_in_api": True}]
+            self.response.write_text(json.dumps({"data" if claude else "models": rows}) + "200")
+            with self.subTest(launcher=launcher):
+                self.assertIn("No visible", self.launch(launcher, fail=True))
+                self.assertIn("Unsupported Magpie", self.launch(launcher, default="disabled", fail=True))
+                self.launch(launcher, default="hidden")
+                if launcher == "magpie_codex":
+                    args = self.launch(launcher, "-m", "native-alias", default="disabled")["args"]
+                    self.assertEqual(args, ["-p", "magpie", "-m", "native-alias"])
+                else:
+                    self.assertIn("Unsupported Magpie", self.launch(launcher, "--model=disabled", fail=True))
+                    self.launch(launcher, "--model", "hidden", default="disabled")
 
     def test_discovery_optional_priority_and_malformed_rows(self):
         good = dict(slug=MODEL, visibility="list", priority=2)

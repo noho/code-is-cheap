@@ -403,24 +403,31 @@ magpie_codex resume "$SESSION_ID" -m 'provider/another/model'
 magpie_codex_app --model 'provider/model' "$PWD"
 ```
 
-将 `SESSION_ID` 设为已保存的会话 ID。请使用网关返回的完整模型 ID，保留所有斜杠。
+将 `SESSION_ID` 设为已保存的会话 ID。显式传入 `-m` 或 `--model` 的值（包括别名）由 Codex CLI 原生校验。
+设置 `MAGPIE_MODEL` 或为 Claude、App 显式指定模型时，请使用网关返回的完整模型 ID，保留所有斜杠。
+可指定 API 支持的隐藏模型。
 新建和恢复会话均优先使用显式指定的模型，其次使用 `MAGPIE_MODEL`，否则按网关优先级选择可见模型，同级按返回顺序。
 Codex 恢复会话时若未指定模型，会使用上述启动器默认值。若需使用特定模型，请传入 `-m`。
 Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.codex/magpie.config.toml`。
-启动器保留该文件，按需用 `--model` 传入默认模型。App 保留自己的偏好，只从启动器接收 provider 和选定的模型。
+启动器保留该文件，按需用 `--model` 传入默认模型。App 首次启动时不继承 CLI 的默认推理强度。
+再次启动时更新 provider 和启动模型，保留 App 自己保存的推理强度和其他偏好，并清除过时的模型目录覆盖设置。
 
 Claude 使用网关根地址和自己的 `/v1/models` 列表。`magpie_claude` 保留 `--settings` 参数，
-仅在本次启动中用本地配置和公开标记 `magpie-claude` 覆盖已保存的凭据、自定义请求头和云服务开关，不改写用户设置文件。
+仅在本次启动中禁用用户或项目设置中的 `apiKeyHelper`，并用本地配置和公开标记 `magpie-claude`
+覆盖已保存的凭据、自定义请求头和云服务开关，不改写设置文件。
+三个 Magpie 启动器都只在本次启动中将 `127.0.0.1` 加入 `NO_PROXY` 和 `no_proxy`，保留已有的代理例外和代理设置。
 Codex 通过 `/v1` 调用 Responses，原生加载 `/v1/codex/models`，可用 `/model` 切换模型。
 所有模型共用 `magpie` provider。
 CLI 共用 `~/.codex`。所有 Magpie App 模型共用 `~/.codex-agent/app-data/magpie/home`，
 与 CLI 和 Business 各自独立。
 
 网关不可用时请手动启动并重试。静态 `model_catalog_json` 应放在对应的 profile 中，
-共享配置中的静态目录会阻止 Magpie CLI 启动。同步不会覆盖受管块外已有的 `model_providers.magpie`。
+共享配置中的静态目录会阻止 Magpie CLI 启动。Codex CLI 和 App 启动器在获取模型列表前会核对 Magpie provider 是否与受管注册表一致。
+同步不会覆盖受管块外已有的 `model_providers.magpie`。
 
 升级时，`sync-agent-tools.sh` 仅在旧版历史修复工具为独立普通文件且 SHA-256 校验值与仓库旧版完全一致时删除它。
 已修改的文件、软链接、硬链接、会话记录和已有备份均保留。
+恢复旧备份时会跳过已停用的 `~/.local/bin/repair-codex-reasoning-history.py`，保留目标机器上的已有文件。
 
 ### Magnitude 设置
 

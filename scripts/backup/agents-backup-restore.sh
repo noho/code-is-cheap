@@ -491,7 +491,14 @@ restore_environment() {
   done
 
   echo "Extracting Agent environment into $HOME"
-  tar -xpf "$ARCHIVE_PATH" -C "$HOME"
+  # Older backups include this tool. Only skip its home-relative path, even if
+  # GNU tar precedes macOS bsdtar on PATH.
+  local retired='.local/bin/repair-codex-reasoning-history.py'
+  local -a exclude_retired=(--exclude="^${retired}$")
+  if [[ "$(tar --version)" == *"GNU tar"* ]]; then
+    exclude_retired=(--anchored --exclude="$retired")
+  fi
+  tar "${exclude_retired[@]}" -xpf "$ARCHIVE_PATH" -C "$HOME"
 
   if [[ -L "$HOME/.codex" ]]; then
     archived_codex_link="$(readlink "$HOME/.codex")"

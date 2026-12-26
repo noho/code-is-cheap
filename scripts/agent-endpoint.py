@@ -15,6 +15,15 @@ from urllib.parse import urlsplit
 
 FIELDS = {"base_url", "upstream_model", "api_key"}
 MAGPIE = "http://127.0.0.1:3425"
+MAGPIE_PROVIDER = {
+    "name": "Magpie",
+    "base_url": MAGPIE + "/v1",
+    "model_catalog_url": MAGPIE + "/v1/codex/models",
+    "wire_api": "responses",
+    "requires_openai_auth": False,
+    "supports_websockets": False,
+    "http_headers": {"x-openai-actor-authorization": "magpie"},
+}
 
 
 def user_path():
@@ -282,7 +291,7 @@ def magnitude_settings(value, runtime):
 def magpie_model(runtime, explicit="", *, native=False):
     """Preflight the local gateway. Codex fetches its own full catalog."""
     claude = runtime == "claude"
-    url = MAGPIE + ("/v1/models" if claude else "/v1/codex/models")
+    url = MAGPIE + "/v1/models" if claude else MAGPIE_PROVIDER["model_catalog_url"]
     headers = (b"Authorization: Bearer magpie-claude\nanthropic-version: 2023-06-01\n"
                if claude else b"x-openai-actor-authorization: magpie\n")
     try:
@@ -297,20 +306,19 @@ def magpie_model(runtime, explicit="", *, native=False):
         rows = doc["data" if claude else "models"]
         if not isinstance(rows, list) or not rows:
             raise ValueError
-        choices = set()
+        supported = {}
         visible = {}
         for row in rows:
             if not isinstance(row, dict) or any(not key.isprintable() for key in row):
                 raise ValueError
             name = row["id" if claude else "slug"]
             if (not isinstance(name, str) or not 0 < len(name) <= 512 or not name.isprintable()
-                    or name.startswith("-") or name.strip() != name or name in choices):
+                    or name.startswith("-") or name.strip() != name or name in supported):
                 raise ValueError
-            choices.add(name)
+            supported[name] = row.get("supported_in_api", True) is True
             if "priority" in row and type(row["priority"]) is not int:
                 raise ValueError
-            if (row.get("visibility", "list" if claude else None) == "list"
-                    and row.get("supported_in_api", True) is True):
+            if supported[name] and row.get("visibility", "list" if claude else None) == "list":
                 visible[name] = row.get("priority", float("inf"))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
         raise NativeExecError(f"Cannot read the Magpie model list at {url}. Check that Magpie is running.") from None
@@ -319,8 +327,10 @@ def magpie_model(runtime, explicit="", *, native=False):
         return None
     model = explicit or os.environ.get("MAGPIE_MODEL")
     if model:
-        if model not in choices:
+        if model not in supported:
             raise NativeExecError("Unknown Magpie model. Check --model or MAGPIE_MODEL against the gateway list.")
+        if not supported[model]:
+            raise NativeExecError("Unsupported Magpie model. Check --model or MAGPIE_MODEL against the gateway list.")
         return model
     # Stable minimum retains gateway order for ties and Claude's ordered list.
     if not visible:
@@ -337,8 +347,9 @@ def magpie_codex(mode, explicit):
         # Codex writes model, effort and TUI preferences back to the active card.
         if (card.get("model_provider") != "magpie"
                 or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)
-                or route["base_url"] != MAGPIE + "/v1"
-                or route["model_catalog_url"] != MAGPIE + "/v1/codex/models"
+                or route != MAGPIE_PROVIDER
+                # TOML integers such as 0 compare equal to False in Python.
+                or route["supports_websockets"] is not False
                 or route["requires_openai_auth"] is not False):
             raise ValueError
     except (OSError, KeyError, TypeError, ValueError):
@@ -361,8 +372,16 @@ def magpie_claude_settings(args):
             explicit = args[index + 1]
         elif arg.startswith("--model="):
             explicit = arg.split("=", 1)[1]
+    # Only bypass lists belong in --settings. Proxy URLs can contain credentials.
+    bypass = {}
+    for name in ("NO_PROXY", "no_proxy"):
+        targets = os.environ.get(name) or os.environ.get(name.swapcase(), "")
+        if targets != "*" and "127.0.0.1" not in targets.split(","):
+            targets = f"{targets},127.0.0.1" if targets else "127.0.0.1"
+        bypass[name] = targets
     # Leave /model, effort and model-specific limits to the client and gateway.
     return {
+        **bypass,
         "ANTHROPIC_BASE_URL": MAGPIE,
         "ANTHROPIC_MODEL": magpie_model("claude", explicit),
         # Claude can load these from settings.json after environment scrubbing.
@@ -466,6 +485,9 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
             env.setdefault("ENABLE_TOOL_SEARCH", "false")
         env["ANTHROPIC_AUTH_TOKEN"] = token
     document = {"env": settings}
+    if provider == "magpie":
+        # A saved helper can add x-api-key even with the local Bearer token.
+        document["apiKeyHelper"] = ""
     if full_access:
         document.update(sandbox={"enabled": False}, skipDangerousModePermissionPrompt=True)
         args = ["--permission-mode", "bypassPermissions", *args]

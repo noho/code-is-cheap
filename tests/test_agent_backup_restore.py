@@ -159,6 +159,38 @@ else:
         home.mkdir()
         return home
 
+    def test_restore_skips_only_retired_tool_in_legacy_backup(self):
+        retired = '.local/bin/repair-codex-reasoning-history.py'
+        self.write(self.source, retired, '# archived', 0o755)
+        self.write(self.source, '.codex/' + retired, '# unrelated')
+        # Reproduce the former optional backup entry, then restore with the current script.
+        current = self.script.read_text()
+        self.script.write_text(current.replace('local -a optional_paths=(', f'local -a optional_paths=("{retired}"', 1))
+        self.backup()
+        self.script.write_text(current)
+        archive = self.script.parent / 'payload/agent-home.tar'
+        with tarfile.open(archive) as payload:
+            self.assertIn(retired, payload.getnames())
+        original = archive.read_bytes()
+        for kind in ('absent', 'modified', 'symlink'):
+            with self.subTest(kind=kind):
+                target = self.target(kind)
+                tool = target / retired
+                if kind == 'modified':
+                    self.write(target, retired, '# local')
+                elif kind == 'symlink':
+                    tool.parent.mkdir(parents=True)
+                    tool.symlink_to(self.write(target, 'local', '# local'))
+                before = tool.lstat() if kind != 'absent' else None
+                self.run_script(target, 'restore', '--yes')
+                if before:
+                    self.assertEqual(tool.lstat(), before)
+                    self.assertEqual(tool.read_text(), '# local')
+                else:
+                    self.assertFalse(os.path.lexists(tool))
+                self.assertEqual((target / '.codex' / retired).read_text(), '# unrelated')
+                self.assertEqual(archive.read_bytes(), original)
+
     def test_four_tools_restore_modes_rollback_catalog_home_and_private_data(self):
         self.package(self.source)
         local_home = '.codex-agent/app-data/magnitude/' + 'a'*64 + '/home'

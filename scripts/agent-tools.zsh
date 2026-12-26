@@ -309,6 +309,14 @@ _codex_agent_require_home() {
   _codex_agent_require_shim "$agent_id" || return 1
 }
 
+# Run only inside a Magpie launcher subshell. Some clients prefer lowercase.
+_magpie_codex_no_proxy() {
+  local upper="${NO_PROXY:-${no_proxy:-}}" lower="${no_proxy:-${NO_PROXY:-}}"
+  [[ "$upper" == '*' || ",$upper," == *,127.0.0.1,* ]] || upper="${upper:+$upper,}127.0.0.1"
+  [[ "$lower" == '*' || ",$lower," == *,127.0.0.1,* ]] || lower="${lower:+$lower,}127.0.0.1"
+  export NO_PROXY="$upper" no_proxy="$lower"
+}
+
 _codex_agent_app() (
   emulate -L zsh
   unsetopt xtrace verbose
@@ -446,6 +454,10 @@ sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")
     --env "CODEX_SQLITE_HOME=$codex_home"
     --env "CODEX_ELECTRON_USER_DATA_PATH=$user_data"
   )
+  if [[ "$agent_id" == magpie ]]; then
+    _magpie_codex_no_proxy || return 1
+    open_args+=(--env "NO_PROXY=$NO_PROXY" --env "no_proxy=$no_proxy")
+  fi
   open_args+=(
     -a /Applications/ChatGPT.app
     "$workspace_url"
@@ -526,6 +538,7 @@ _codex_agent_launch() (
 
   local -a overrides=()
   if [[ "$agent_id" == magpie ]]; then
+    _magpie_codex_no_proxy || return 1
     local mode=new magpie_model
     for arg in "${codex_args[@]}"; do
       case "$arg" in
