@@ -287,6 +287,10 @@ class EndpointTests(unittest.TestCase):
                 "codex": ("https://api.kimi.com/coding/v1", "k3.2-flash"),
                 "claude": ("https://api.kimi.com/coding/", "k3.2-flash[1m]"),
             },
+            "mimo-fast": {
+                "codex": ("https://token-plan-cn.xiaomimimo.com/v1", "mimo-v2.6-pro-ultraspeed"),
+                "claude": ("https://token-plan-cn.xiaomimimo.com/anthropic", "mimo-v2.6-pro-ultraspeed[1m]"),
+            },
             "minimax-flash": {
                 "codex": ("https://api.minimax.cn/v1", "MiniMax-M3.1-Flash"),
                 "claude": ("https://api.minimax.cn/anthropic", "MiniMax-M3.1-Flash[1m]"),
@@ -312,6 +316,7 @@ class EndpointTests(unittest.TestCase):
                             module.connection(provider, runtime, require_key=True)
             for parent, sibling in (
                 ("kimi", "kimi-flash"), ("minimax", "minimax-flash"),
+                ("mimo", "mimo-fast"), ("mimo-fast", "mimo-flash"),
                 ("qwen", "qwen-flash"), ("hy", "hy-flash"),
             ):
                 for runtime in ("codex", "claude"):

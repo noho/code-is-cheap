@@ -86,12 +86,12 @@
     },
     "mimo-fast": {
       "codex": {
-        "base_url": "https://api.xiaomimimo.com/v1",
+        "base_url": "https://token-plan-cn.xiaomimimo.com/v1",
         "upstream_model": "mimo-v2.6-pro-ultraspeed",
         "api_key": ""
       },
       "claude": {
-        "base_url": "https://api.xiaomimimo.com/anthropic",
+        "base_url": "https://token-plan-cn.xiaomimimo.com/anthropic",
         "upstream_model": "mimo-v2.6-pro-ultraspeed[1m]",
         "api_key": ""
       }

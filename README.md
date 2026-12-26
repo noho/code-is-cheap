@@ -149,6 +149,8 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 
 ### Private connections: default and override
 
+`override` takes precedence over `default`. Neither layer implies a billing type.
+
 `~/.config/agent-tools/endpoints.json` now owns the upstream URL, model ID and API key for each provider/runtime. Keep it private with mode `600`. The installer creates it only when absent; sync never creates or changes it. Project defaults in `config/endpoints.example.json` contain no cloud credentials and are deployed separately. Existing default URLs and model choices remain the initial values; the examples below do not select a new gateway automatically.
 
 - `default`: your baseline connections, in a required object for existing files. As in `override`, unrecognized provider/runtime names are ignored (skipped); each recognized runtime must contain exactly `base_url`, `upstream_model` and `api_key`, and is validated strictly.
@@ -156,6 +158,8 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 - Missing files or omitted runtime connections use program defaults. A cloud launch still requires a nonempty key in the effective connection; backup data and inherited environment keys cannot supply it. Empty strings do not mean inheritance.
 
 **Upgrade note for existing installations:** Sync never modifies your private `~/.config/agent-tools/endpoints.json`, and entries in its `default` object shadow factory defaults. Manually update `default.glm.{codex,claude}.upstream_model` from `glm-5.3` to `glm-5.4` (or remove `default.glm` to inherit the factory default), update `default.qwen.codex.upstream_model` to `qwen4-max` and `default.qwen.claude.upstream_model` to `qwen4-max[1m]` (or remove `default.qwen`). For Kimi, update `default.kimi.codex.upstream_model` from `kimi-k3` to `k3.1-pro` and `default.kimi.claude.upstream_model` from `kimi-k3[1m]` to `k3.1-pro[1m]`. Removing `default.kimi` also restores the factory models, along with the factory URLs and empty keys.
+
+The `mimo-fast` factory URLs for Codex and Claude require a Token Plan key with access to the UltraSpeed model. To use `api.xiaomimimo.com`, keep your complete private `default` entries or set a complete `override` for each runtime. Sync never rewrites existing private entries.
 
 Direct launches of Flash providers require a non-empty `api_key`. If you use Flash only for Codex approval review or Claude auto mode classification, the factory Flash entry can supply the model with its key left empty. Every cloud `override` still requires a non-empty key, including a Flash override.
 
@@ -663,7 +667,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `kimi` | `k3.1-pro` | api.kimi.com | 8790 | + derived catalog |
 | `kimi-flash` | `k3.2-flash` | api.kimi.com | 8801 | + derived catalog |
 | `mimo` | `mimo-v2.6-pro` | token-plan-cn.xiaomimimo.com | 8791 | + patched catalog + `json_object` downgrade |
-| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | api.xiaomimimo.com | 8794 | + patched catalog + `json_object` downgrade |
+| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | token-plan-cn.xiaomimimo.com | 8794 | + patched catalog + `json_object` downgrade |
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + patched catalog + `json_object` downgrade |
 | `qwen` | `qwen4-max` | dashscope.aliyuncs.com | 8792 | + derived catalog + message-id prefix fix |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |

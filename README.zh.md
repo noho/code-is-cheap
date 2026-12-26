@@ -140,6 +140,8 @@ bash install-code-is-cheap.sh
 
 ### 私有连接配置：default 和 override
 
+`override` 的优先级高于 `default`。这两个配置层级均不代表计费方式。
+
 `~/.config/agent-tools/endpoints.json` 统一保存每个 provider/runtime 的上游 URL、模型 ID 和 API key，权限必须为 `600`。安装器仅在文件不存在时创建；sync 不创建或修改用户文件。`config/endpoints.example.json` 是单独部署的程序默认资源，不含云端凭据。初始 URL 和模型选择保持当前值；以下示例不会自动选择新云商。
 
 - `default`：你的基线连接，已有文件必须包含此对象。与 `override` 一致，未识别的 provider/runtime 名称会被忽略（跳过）；每个被识别的 runtime 必须恰好包含 `base_url`、`upstream_model`、`api_key`，并严格校验。
@@ -147,6 +149,8 @@ bash install-code-is-cheap.sh
 - 缺少文件或某个 runtime 连接时使用程序默认资源。云端启动仍需要有效连接中的非空 key，不能从备份节点或继承的环境变量补充。空字符串不表示继承。
 
 **已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）。对于 Kimi，请将 `default.kimi.codex.upstream_model` 从 `kimi-k3` 更新为 `k3.1-pro`，将 `default.kimi.claude.upstream_model` 从 `kimi-k3[1m]` 更新为 `k3.1-pro[1m]`。删除 `default.kimi` 也可恢复工厂默认模型，同时会恢复默认 URL 和空 key。
+
+`mimo-fast` 的 Codex 和 Claude 工厂默认地址需要具备 UltraSpeed 模型访问权限的 Token Plan 密钥。若要使用 `api.xiaomimimo.com`，可保留私有配置中已有的完整 `default` 条目，或为相应的运行时填写完整的 `override` 条目。sync 不会改写已有的私有条目。
 
 直接启动 Flash provider 需要非空 `api_key`。若只用于 Codex 自动审批或 Claude 自动模式分类，Flash 工厂默认条目即使 key 为空也能提供模型。每个云端 `override` 仍须填写非空 key，包括 Flash 的覆盖项。
 
@@ -612,7 +616,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `kimi` | `k3.1-pro` | api.kimi.com | 8790 | + 派生目录 |
 | `kimi-flash` | `k3.2-flash` | api.kimi.com | 8801 | + 派生目录 |
 | `mimo` | `mimo-v2.6-pro` | token-plan-cn.xiaomimimo.com | 8791 | + 目录补丁 + `json_object` 降级 |
-| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | api.xiaomimimo.com | 8794 | + 目录补丁 + `json_object` 降级 |
+| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | token-plan-cn.xiaomimimo.com | 8794 | + 目录补丁 + `json_object` 降级 |
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + 目录补丁 + `json_object` 降级 |
 | `qwen` | `qwen4-max` | dashscope.aliyuncs.com | 8792 | + 派生目录 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
