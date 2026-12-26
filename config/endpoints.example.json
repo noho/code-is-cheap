@@ -86,12 +86,12 @@
     },
     "mimo-fast": {
       "codex": {
-        "base_url": "https://api.xiaomimimo.com/v1",
+        "base_url": "https://token-plan-cn.xiaomimimo.com/v1",
         "upstream_model": "mimo-v2.6-pro-ultraspeed",
         "api_key": ""
       },
       "claude": {
-        "base_url": "https://api.xiaomimimo.com/anthropic",
+        "base_url": "https://token-plan-cn.xiaomimimo.com/anthropic",
         "upstream_model": "mimo-v2.6-pro-ultraspeed[1m]",
         "api_key": ""
       }
@@ -122,12 +122,12 @@
     },
     "hy": {
       "claude": {
-        "base_url": "https://tokenhub.tencentmaas.com",
+        "base_url": "https://tokenhub.tencentmaas.com/plan/anthropic",
         "upstream_model": "hy4",
         "api_key": ""
       },
       "codex": {
-        "base_url": "https://tokenhub.tencentmaas.com/v1",
+        "base_url": "https://tokenhub.tencentmaas.com/plan/v3",
         "upstream_model": "hy4",
         "api_key": ""
       }
@@ -170,12 +170,12 @@
     },
     "hy-flash": {
       "codex": {
-        "base_url": "https://tokenhub.tencentmaas.com/v1",
+        "base_url": "https://tokenhub.tencentmaas.com/plan/v3",
         "upstream_model": "hy4-flash",
         "api_key": ""
       },
       "claude": {
-        "base_url": "https://tokenhub.tencentmaas.com",
+        "base_url": "https://tokenhub.tencentmaas.com/plan/anthropic",
         "upstream_model": "hy4-flash",
         "api_key": ""
       }

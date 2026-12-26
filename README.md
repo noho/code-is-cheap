@@ -149,6 +149,8 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 
 ### Private connections: default and override
 
+`override` takes precedence over `default`. Neither layer implies a billing type.
+
 `~/.config/agent-tools/endpoints.json` now owns the upstream URL, model ID and API key for each provider/runtime. Keep it private with mode `600`. The installer creates it only when absent; sync never creates or changes it. Project defaults in `config/endpoints.example.json` contain no cloud credentials and are deployed separately. Existing default URLs and model choices remain the initial values; the examples below do not select a new gateway automatically.
 
 - `default`: your baseline connections, in a required object for existing files. As in `override`, unrecognized provider/runtime names are ignored (skipped); each recognized runtime must contain exactly `base_url`, `upstream_model` and `api_key`, and is validated strictly.
@@ -156,6 +158,8 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 - Missing files or omitted runtime connections use program defaults. A cloud launch still requires a nonempty key in the effective connection; backup data and inherited environment keys cannot supply it. Empty strings do not mean inheritance.
 
 **Upgrade note for existing installations:** Sync never modifies your private `~/.config/agent-tools/endpoints.json`, and entries in its `default` object shadow factory defaults. Manually update `default.glm.{codex,claude}.upstream_model` from `glm-5.3` to `glm-5.4` (or remove `default.glm` to inherit the factory default), update `default.qwen.codex.upstream_model` to `qwen4-max` and `default.qwen.claude.upstream_model` to `qwen4-max[1m]` (or remove `default.qwen`). For Kimi, update `default.kimi.codex.upstream_model` from `kimi-k3` to `k3.1-pro` and `default.kimi.claude.upstream_model` from `kimi-k3[1m]` to `k3.1-pro[1m]`. Removing `default.kimi` also restores the factory models, along with the factory URLs and empty keys.
+
+The `mimo-fast` factory URLs for Codex and Claude require a Token Plan key with access to the UltraSpeed model. To use `api.xiaomimimo.com`, keep your complete private `default` entries or set a complete `override` for each runtime. Sync never rewrites existing private entries.
 
 Direct launches of Flash providers require a non-empty `api_key`. If you use Flash only for Codex approval review or Claude auto mode classification, the factory Flash entry can supply the model with its key left empty. Every cloud `override` still requires a non-empty key, including a Flash override.
 
@@ -348,19 +352,44 @@ Pass `--title` to a CLI launcher to set a stable tmux pane title such as `Claude
 Antigravity (`agy`) launchers and `agy-agent-run` use your local `agy` CLI account login (such as Google AI Ultra / Pro), requiring no API key in `endpoints.json` and no shim: `neon` / `neon-x` select `gemini-4-neon-high` / `gemini-4-neon-xhigh`, `carbon` selects `gemini-4-carbon-high`, and `hydrogen` / `hydrogen-x` select `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`. Slash commands and skills stay enabled by default in `agy-agent-run`; pass `-- --disable-slash-commands` when sending literal prompts that start with `/`.
 `kimi` uses `k3.1-pro` for Codex and `k3.1-pro[1m]` for Claude. `kimi-flash` uses `k3.2-flash` and `k3.2-flash[1m]` respectively. Both use `https://api.kimi.com/coding/v1` for Codex and `https://api.kimi.com/coding/` for Claude. Their Codex shim ports are 8790 and 8801.
 
-`hy` uses `hy4` for Claude and Codex; `hy_codex`, `hy_codex_app` and runner alias `hunyuan` select the Hy card. The direct factory Codex base is `https://tokenhub.tencentmaas.com/v1` (shim port 8796). A bounded native workflow on 2026-11-05 completed real tool continuation and automatic review; this is runtime integration evidence, not an availability or capability guarantee. Hy uses repository-authored text-only compatibility metadata, `high` effort and the ordinary 1048576 / 786432 context/compact configuration; those limits were not measured. Its independently bundled guardian preserves native security metadata with existing direct/non-Lite transport. `hy-flash` uses `hy4-flash` for both runtimes (Claude without a `[1m]` suffix), shares the same compatibility metadata and context/compact contract, and uses shim port 8800.
+`hy` uses `hy4` for Claude and Codex; `hy_codex`, `hy_codex_app` and runner alias `hunyuan` select the Hy card. The `hy` shim uses port 8796. Hy uses repository-authored text-only compatibility metadata, `high` effort and the ordinary 1048576 / 786432 context/compact configuration; those limits were not measured. Its independently bundled guardian preserves native security metadata with existing direct/non-Lite transport. `hy-flash` uses `hy4-flash` for both runtimes (Claude without a `[1m]` suffix), shares the same compatibility metadata and context/compact contract, and uses shim port 8800.
 
 `minimax` uses MiniMax-M4 for both runtimes with a subscription key supplied through the private `minimax` connection in `endpoints.json`; the factory bases are `https://api.minimax.cn/v1` (Codex, shim port 8797) and `https://api.minimax.cn/anthropic` (Claude), and the Claude upstream model is `MiniMax-M4[1m]`. The catalog is repository-authored from MiniMax documentation rather than a tracked official snapshot. It advertises low/medium/high/xhigh/max reasoning with `max` as the default and deliberately omits the `none` level because M4 always reasons; reasoning summaries, image input, parallel tool calls, freeform apply-patch and `shell_command` are advertised. Context/compact is 524288 / 393216: the vendor-recommended 512K daily window and the same 75% compact ratio as the other cloud cards. `minimax-flash` uses `MiniMax-M3.1-Flash` for Codex and `MiniMax-M3.1-Flash[1m]` for Claude, shares the same gateway bases and repository-authored metadata contract, and uses shim port 8798.
 
 `qwen-flash` uses `qwen3.8-flash` for Codex and `qwen3.8-flash[1m]` for Claude on the same DashScope bases as `qwen`, with shim port 8799; its catalog maps directly to the tracked official `qwen3.8-flash` snapshot entry. `glm` now selects `glm-5.4` and `qwen` selects `qwen4-max` (`qwen4-max[1m]` for Claude). Their catalogs are derived identities over the tracked official `glm-5.3` and `qwen3.8-max` snapshots respectively; the repository does not claim an official `glm-5.4` or `qwen4-max` snapshot.
 
-Token Plan override examples below replace the complete URL/model/key tuple; keys are placeholders. Current tested Plan credentials return HTTP 403 / `403001` (package disabled or invocation permission missing), which is an account permission blocker, not demonstrated Hy incompatibility. Enable only with a permitted account. Install both updated endpoint factories to activate `override.hy.codex`. Helpers with runtime rename support ignore entries for providers or runtimes absent from their installed factory, in both `default` and `override`; historical helpers may reject the whole document instead. Skipped entries are inert and do not affect other connections, while malformed values for known providers or runtimes still fail. Keep private endpoints outside Git.
+Both `hy` and `hy-flash` default to Tencent Token Plan at `https://tokenhub.tencentmaas.com/plan/v3` (Codex) and `https://tokenhub.tencentmaas.com/plan/anthropic` (Claude). Supply a Token Plan key with access to the selected model. Availability depends on account permissions and service status.
+
+**Upgrading an existing installation?** Sync preserves ordinary API URLs in your private `default.hy` and `default.hy-flash`. Changing only the key would send your Token Plan key to the wrong endpoint. To switch to Token Plan, copy each needed runtime’s complete entry from `default.hy` or `default.hy-flash` in `config/endpoints.example.json` into the same location in your private `default` and fill in the matching Plan key. Disable any corresponding active ordinary API override by renaming its provider or runtime to an unrecognized name.
+
+For the ordinary Tencent API, merge the desired entries below into your private `override` object and replace the placeholders with an ordinary API key. Sync preserves existing private settings. Each runtime selects its complete URL, model and key from private `override`, then private `default`, then factory defaults. Keys never fall back to another entry or the environment.
 
 ```json
-{"override":{"hy":{
-  "claude":{"base_url":"https://tokenhub.tencentmaas.com/plan/anthropic","upstream_model":"hy4","api_key":"YOUR_TOKEN_PLAN_KEY"},
-  "codex":{"base_url":"https://tokenhub.tencentmaas.com/plan/v3","upstream_model":"hy4","api_key":"YOUR_TOKEN_PLAN_KEY"}
-}}}
+{
+  "hy": {
+    "codex":  {"base_url":"https://tokenhub.tencentmaas.com/v1","upstream_model":"hy4","api_key":"YOUR_TENCENT_API_KEY"},
+    "claude": {"base_url":"https://tokenhub.tencentmaas.com","upstream_model":"hy4","api_key":"YOUR_TENCENT_API_KEY"}
+  },
+  "hy-flash": {
+    "codex":  {"base_url":"https://tokenhub.tencentmaas.com/v1","upstream_model":"hy4-flash","api_key":"YOUR_TENCENT_API_KEY"},
+    "claude": {"base_url":"https://tokenhub.tencentmaas.com","upstream_model":"hy4-flash","api_key":"YOUR_TENCENT_API_KEY"}
+  }
+}
+```
+
+For the ordinary Moonshot API in China, merge these entries into your private `override` object. `override.kimi-api` and `override.kimi-flash-api` are inactive standbys and create no provider IDs. Before activation, fill every `api_key` in the chosen entry with a Moonshot API key separate from Kimi Coding. Then remove `-api` so the name matches `kimi` or `kimi-flash` exactly.
+
+```json
+{
+  "kimi-api": {
+    "codex":  {"base_url":"https://api.moonshot.cn/v1","upstream_model":"kimi-k3.1-pro","api_key":""},
+    "claude": {"base_url":"https://api.moonshot.cn/anthropic","upstream_model":"kimi-k3.1-pro[1m]","api_key":""}
+  },
+  "kimi-flash-api": {
+    "codex":  {"base_url":"https://api.moonshot.cn/v1","upstream_model":"kimi-k3.2-flash","api_key":""},
+    "claude": {"base_url":"https://api.moonshot.cn/anthropic","upstream_model":"kimi-k3.2-flash[1m]","api_key":""}
+  }
+}
 ```
 
 The app launchers open a new Codex app instance with the selected profile and optional workspace. The desktop app reads `$CODEX_HOME/config.toml` in full (no `-p` layering), so each shared-account app instance gets its own **composed home** under its user-data directory (shared base + the selected model card, composed idempotently at launch by `compose-codex-app-config.py`) — the app starts on the selected model. These app homes have separate session histories.
@@ -663,7 +692,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `kimi` | `k3.1-pro` | api.kimi.com | 8790 | + derived catalog |
 | `kimi-flash` | `k3.2-flash` | api.kimi.com | 8801 | + derived catalog |
 | `mimo` | `mimo-v2.6-pro` | token-plan-cn.xiaomimimo.com | 8791 | + patched catalog + `json_object` downgrade |
-| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | api.xiaomimimo.com | 8794 | + patched catalog + `json_object` downgrade |
+| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | token-plan-cn.xiaomimimo.com | 8794 | + patched catalog + `json_object` downgrade |
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + patched catalog + `json_object` downgrade |
 | `qwen` | `qwen4-max` | dashscope.aliyuncs.com | 8792 | + derived catalog + message-id prefix fix |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | authored compatibility catalog |

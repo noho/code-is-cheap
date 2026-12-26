@@ -237,8 +237,9 @@ class EndpointTests(unittest.TestCase):
         module = shim.endpoint_module()
         old = copy.deepcopy(FACTORY['default'])
         del old['hy']['codex']
-        plan = conn('https://tokenhub.tencentmaas.com/plan/v3','hy4','fake-plan-key')
-        doc = {'default':{}, 'override':{'hy':{'codex':plan}}}
+        plan = FACTORY['default']['hy']['codex'] | {'api_key':'fake-plan-key'}
+        direct = conn('https://tokenhub.tencentmaas.com/v1','hy4','fake-direct-key')
+        doc = {'default':{'hy':{'codex':plan}}, 'override':{'hy':{'codex':direct}}}
         self.assertEqual(module.validate_document(doc, old)['override'], {'hy': {}})
         self.assertEqual(module.validate_document(doc, FACTORY['default'])['override'], doc['override'])
         # A private default entry for a runtime this helper predates is inert.
@@ -247,20 +248,36 @@ class EndpointTests(unittest.TestCase):
             {'default': {'hy': {}}, 'override': {}},
         )
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'HOME':temp}):
-            direct = FACTORY['default']['hy']['codex'] | {'api_key':'fake-direct-key'}
-            path = private_doc(temp, {'default':{'hy':{'codex':direct}}, 'override':{}})
+            path = private_doc(temp, {'default':doc['default']})
             selected = module.connection('hy','codex',require_key=True)
             route = next(r for r in json.loads((ROOT/'codex-agent/shim-routes.json').read_text())['routes'] if r['endpoint_id']=='hy')
-            self.assertEqual(shim.route_url(route,'/v1/responses',selected), direct['base_url']+'/responses')
+            self.assertEqual(shim.route_url(route,'/v1/responses',selected), plan['base_url']+'/responses')
             path.write_text(json.dumps(doc))
-            self.assertEqual(module.connection('hy','codex',require_key=True),plan)
-            self.assertEqual(shim.route_url(route,'/v1/responses',plan),plan['base_url']+'/responses')
-            self.assertEqual(selected['api_key'],'fake-direct-key')
+            self.assertEqual(module.connection('hy','codex',require_key=True),direct)
+            self.assertEqual(shim.route_url(route,'/v1/responses',direct),direct['base_url']+'/responses')
+            self.assertEqual(selected['api_key'],'fake-plan-key')
             for bins in (Path(temp)/'.local/bin',Path(temp)/'.codex-agent/bin'):
                 stage_helper(bins)
                 done = subprocess.run([sys.executable,str(bins/'agent-endpoint.py'),'--check'],env=fixture_env(HOME=temp),capture_output=True,text=True)
                 self.assertEqual(done.returncode,0,done.stderr)
                 self.assertEqual((bins/'agent-endpoints.defaults.json').read_bytes(),(ROOT/'config/endpoints.example.json').read_bytes())
+
+    def test_kimi_api_standbys_require_exact_names_and_own_keys(self):
+        module = shim.endpoint_module()
+        for provider, model in (("kimi", "kimi-k3.1-pro"), ("kimi-flash", "kimi-k3.2-flash")):
+            with self.subTest(provider=provider):
+                standby = {
+                    "codex": conn("https://api.moonshot.cn/v1", model, ""),
+                    "claude": conn("https://api.moonshot.cn/anthropic", model + "[1m]", ""),
+                }
+                doc = {"default": {}, "override": {provider + "-api": standby}}
+                self.assertEqual(module.validate_document(doc, FACTORY["default"])["override"], {})
+                doc["override"] = {provider: standby}
+                with self.assertRaises(ValueError):
+                    module.validate_document(doc, FACTORY["default"])
+                for entry in standby.values():
+                    entry["api_key"] = "fake-moonshot-key"
+                self.assertEqual(module.validate_document(doc, FACTORY["default"])["override"], doc["override"])
 
     def test_minimax_factory_connections_are_installed_without_keys(self):
         module = shim.endpoint_module()
@@ -287,6 +304,10 @@ class EndpointTests(unittest.TestCase):
                 "codex": ("https://api.kimi.com/coding/v1", "k3.2-flash"),
                 "claude": ("https://api.kimi.com/coding/", "k3.2-flash[1m]"),
             },
+            "mimo-fast": {
+                "codex": ("https://token-plan-cn.xiaomimimo.com/v1", "mimo-v2.6-pro-ultraspeed"),
+                "claude": ("https://token-plan-cn.xiaomimimo.com/anthropic", "mimo-v2.6-pro-ultraspeed[1m]"),
+            },
             "minimax-flash": {
                 "codex": ("https://api.minimax.cn/v1", "MiniMax-M3.1-Flash"),
                 "claude": ("https://api.minimax.cn/anthropic", "MiniMax-M3.1-Flash[1m]"),
@@ -295,9 +316,13 @@ class EndpointTests(unittest.TestCase):
                 "codex": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen3.8-flash"),
                 "claude": ("https://dashscope.aliyuncs.com/apps/anthropic", "qwen3.8-flash[1m]"),
             },
+            "hy": {
+                "codex": ("https://tokenhub.tencentmaas.com/plan/v3", "hy4"),
+                "claude": ("https://tokenhub.tencentmaas.com/plan/anthropic", "hy4"),
+            },
             "hy-flash": {
-                "codex": ("https://tokenhub.tencentmaas.com/v1", "hy4-flash"),
-                "claude": ("https://tokenhub.tencentmaas.com", "hy4-flash"),
+                "codex": ("https://tokenhub.tencentmaas.com/plan/v3", "hy4-flash"),
+                "claude": ("https://tokenhub.tencentmaas.com/plan/anthropic", "hy4-flash"),
             },
         }
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"HOME": temp}):
@@ -312,6 +337,7 @@ class EndpointTests(unittest.TestCase):
                             module.connection(provider, runtime, require_key=True)
             for parent, sibling in (
                 ("kimi", "kimi-flash"), ("minimax", "minimax-flash"),
+                ("mimo", "mimo-fast"), ("mimo-fast", "mimo-flash"),
                 ("qwen", "qwen-flash"), ("hy", "hy-flash"),
             ):
                 for runtime in ("codex", "claude"):

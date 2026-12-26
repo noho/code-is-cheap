@@ -140,6 +140,8 @@ bash install-code-is-cheap.sh
 
 ### 私有连接配置：default 和 override
 
+`override` 的优先级高于 `default`。这两个配置层级均不代表计费方式。
+
 `~/.config/agent-tools/endpoints.json` 统一保存每个 provider/runtime 的上游 URL、模型 ID 和 API key，权限必须为 `600`。安装器仅在文件不存在时创建；sync 不创建或修改用户文件。`config/endpoints.example.json` 是单独部署的程序默认资源，不含云端凭据。初始 URL 和模型选择保持当前值；以下示例不会自动选择新云商。
 
 - `default`：你的基线连接，已有文件必须包含此对象。与 `override` 一致，未识别的 provider/runtime 名称会被忽略（跳过）；每个被识别的 runtime 必须恰好包含 `base_url`、`upstream_model`、`api_key`，并严格校验。
@@ -147,6 +149,8 @@ bash install-code-is-cheap.sh
 - 缺少文件或某个 runtime 连接时使用程序默认资源。云端启动仍需要有效连接中的非空 key，不能从备份节点或继承的环境变量补充。空字符串不表示继承。
 
 **已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）。对于 Kimi，请将 `default.kimi.codex.upstream_model` 从 `kimi-k3` 更新为 `k3.1-pro`，将 `default.kimi.claude.upstream_model` 从 `kimi-k3[1m]` 更新为 `k3.1-pro[1m]`。删除 `default.kimi` 也可恢复工厂默认模型，同时会恢复默认 URL 和空 key。
+
+`mimo-fast` 的 Codex 和 Claude 工厂默认地址需要具备 UltraSpeed 模型访问权限的 Token Plan 密钥。若要使用 `api.xiaomimimo.com`，可保留私有配置中已有的完整 `default` 条目，或为相应的运行时填写完整的 `override` 条目。sync 不会改写已有的私有条目。
 
 直接启动 Flash provider 需要非空 `api_key`。若只用于 Codex 自动审批或 Claude 自动模式分类，Flash 工厂默认条目即使 key 为空也能提供模型。每个云端 `override` 仍须填写非空 key，包括 Flash 的覆盖项。
 
@@ -324,19 +328,44 @@ CLI 启动命令可传入 `--title`，设置 `ClaudeAgent-DS-Flash`、`CodexAgen
 Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登录态（如 Google AI Ultra / Pro 订阅），不需要在 `endpoints.json` 填 API key，也不走 shim：`neon` / `neon-x` 对应 `gemini-4-neon-high` / `gemini-4-neon-xhigh`，`carbon` 对应 `gemini-4-carbon-high`，`hydrogen` / `hydrogen-x` 对应 `gemini-4-hydrogen-high` / `gemini-4-hydrogen-xhigh`。`agy-agent-run` 默认保留斜杠命令与 skill 展开；若需发送以 `/` 开头的纯字面正文，可透传 `-- --disable-slash-commands`。
 `kimi` 的 Codex 与 Claude 分别使用 `k3.1-pro` 和 `k3.1-pro[1m]`，`kimi-flash` 则分别使用 `k3.2-flash` 和 `k3.2-flash[1m]`。两者的工厂默认地址均为 `https://api.kimi.com/coding/v1`（Codex）和 `https://api.kimi.com/coding/`（Claude），Codex shim 端口分别为 8790 和 8801。
 
-`hy` 的 Claude 与 Codex 均选择 `hy4`；提供 `hy_codex`、`hy_codex_app` 与 runner 别名 `hunyuan`。Codex 工厂默认直连 `https://tokenhub.tencentmaas.com/v1`，shim 端口 8796。2026-11-05 的一次有界 native workflow 完成实际工具续接和自动安全审核；这仅是运行时集成证据，不保证可用率或模型能力。Hy 使用仓库独立编写的纯文本兼容元数据、`high` effort 和常规 1048576 / 786432 上下文及压缩配置，未实测这些容量。独立 bundled guardian 保留 native 安全元数据，沿用 direct/non-Lite 传输。`hy-flash` 的两个 runtime 均使用 `hy4-flash`（Claude 不带 `[1m]` 后缀），沿用相同的兼容元数据与上下文/压缩配置，shim 端口为 8800。
+`hy` 的 Claude 与 Codex 均选择 `hy4`；提供 `hy_codex`、`hy_codex_app` 与 runner 别名 `hunyuan`。`hy` 的 shim 端口为 8796。Hy 使用仓库独立编写的纯文本兼容元数据、`high` effort 和常规 1048576 / 786432 上下文及压缩配置，未实测这些容量。独立 bundled guardian 保留 native 安全元数据，沿用 direct/non-Lite 传输。`hy-flash` 的两个 runtime 均使用 `hy4-flash`（Claude 不带 `[1m]` 后缀），沿用相同的兼容元数据与上下文/压缩配置，shim 端口为 8800。
 
 `minimax` 的两个 runtime 均使用 MiniMax-M4，订阅 key 由 `endpoints.json` 中的私有 `minimax` 连接提供；工厂默认地址为 `https://api.minimax.cn/v1`（Codex，shim 端口 8797）和 `https://api.minimax.cn/anthropic`（Claude），Claude 上游模型为 `MiniMax-M4[1m]`。目录依据 MiniMax 官方文档由仓库独立编写，不是受跟踪的官方快照。它声明 low/medium/high/xhigh/max 推理档位、默认 `max`，并有意省略 `none` 档位（M4 始终推理）；同时声明 reasoning summaries、图片输入、并行工具调用、freeform apply-patch 和 `shell_command`。上下文/压缩为 524288 / 393216：官方日常推荐的 512K 窗口，并沿用其他云 profile 的 75% 压缩比例。`minimax-flash` 的 Codex 与 Claude 分别使用 `MiniMax-M3.1-Flash` 和 `MiniMax-M3.1-Flash[1m]`，沿用相同网关地址和仓库编写的兼容元数据，shim 端口为 8798。
 
 `qwen-flash` 的 Codex 与 Claude 分别使用 `qwen3.8-flash` 和 `qwen3.8-flash[1m]`，沿用 `qwen` 的 DashScope 地址，shim 端口为 8799；其 catalog 直接映射受跟踪的官方 `qwen3.8-flash` 快照条目。`glm` 现在选择 `glm-5.4`，`qwen` 选择 `qwen4-max`（Claude 为 `qwen4-max[1m]`）。它们的 catalog 分别基于受跟踪的官方 `glm-5.3` 与 `qwen3.8-max` 快照派生；仓库不声明存在官方 `glm-5.4` 或 `qwen4-max` 快照。
 
-下列 Token Plan override 替换完整 URL/model/key 元组，密钥均为占位符。当前测试 key 返回 HTTP 403 / `403001`（套餐禁用或无调用权限），这是账号权限阻塞，不能解释为 Hy 不兼容。仅使用有权限的账号启用。更新两处 endpoint factory 后才能激活 `override.hy.codex`。支持 runtime 改名停用的 helper 在 `default` 和 `override` 两段都会忽略已安装 factory 中不存在的 provider 或 runtime 条目；历史 helper 则可能拒绝整个文件。被忽略的条目保持惰性，不影响其他连接；已知 provider/runtime 的非法值仍会报错。私有配置不得进入 Git。
+`hy` 和 `hy-flash` 的工厂默认地址均为腾讯 Token Plan 的 `https://tokenhub.tencentmaas.com/plan/v3`（Codex）和 `https://tokenhub.tencentmaas.com/plan/anthropic`（Claude）。使用套餐需填写有相应权限的 Token Plan 密钥。实际可用性取决于账号权限和服务状态。
+
+**已有安装升级时请注意**，同步会保留私有配置中 `default.hy` 和 `default.hy-flash` 原有的普通 API 地址。只更换密钥会把 Token Plan 密钥发往错误的端点。要切换到 Token Plan，请从 `config/endpoints.example.json` 的 `default.hy` 或 `default.hy-flash` 中，将所需 runtime 的完整条目复制到私有 `default` 下的对应位置，并填入匹配的套餐密钥。若对应的普通 API `override` 仍处于启用状态，请将其 provider 或 runtime 改为无法识别的名称以停用。
+
+如需使用腾讯普通 API，请将下列所需条目合并到私有 `override` 中，并将占位符替换为普通 API 密钥。同步不会改写已有私有配置。每个 runtime 按私有 `override`、私有 `default`、工厂默认值的顺序选择完整的 URL、模型和密钥，密钥不会从其他条目或环境变量补齐。
 
 ```json
-{"override":{"hy":{
-  "claude":{"base_url":"https://tokenhub.tencentmaas.com/plan/anthropic","upstream_model":"hy4","api_key":"YOUR_TOKEN_PLAN_KEY"},
-  "codex":{"base_url":"https://tokenhub.tencentmaas.com/plan/v3","upstream_model":"hy4","api_key":"YOUR_TOKEN_PLAN_KEY"}
-}}}
+{
+  "hy": {
+    "codex":  {"base_url":"https://tokenhub.tencentmaas.com/v1","upstream_model":"hy4","api_key":"YOUR_TENCENT_API_KEY"},
+    "claude": {"base_url":"https://tokenhub.tencentmaas.com","upstream_model":"hy4","api_key":"YOUR_TENCENT_API_KEY"}
+  },
+  "hy-flash": {
+    "codex":  {"base_url":"https://tokenhub.tencentmaas.com/v1","upstream_model":"hy4-flash","api_key":"YOUR_TENCENT_API_KEY"},
+    "claude": {"base_url":"https://tokenhub.tencentmaas.com","upstream_model":"hy4-flash","api_key":"YOUR_TENCENT_API_KEY"}
+  }
+}
+```
+
+如需备用的 Moonshot 中国区普通 API 连接，可将下列条目合并到私有 `override` 中。`override.kimi-api` 和 `override.kimi-flash-api` 仅用于保存未启用的配置，不会新增 provider ID。启用前，先为所选条目中的每个 runtime 填入独立于 Kimi Coding 的 Moonshot API 密钥，再去掉 `-api`，将条目准确改名为 `kimi` 或 `kimi-flash`。
+
+```json
+{
+  "kimi-api": {
+    "codex":  {"base_url":"https://api.moonshot.cn/v1","upstream_model":"kimi-k3.1-pro","api_key":""},
+    "claude": {"base_url":"https://api.moonshot.cn/anthropic","upstream_model":"kimi-k3.1-pro[1m]","api_key":""}
+  },
+  "kimi-flash-api": {
+    "codex":  {"base_url":"https://api.moonshot.cn/v1","upstream_model":"kimi-k3.2-flash","api_key":""},
+    "claude": {"base_url":"https://api.moonshot.cn/anthropic","upstream_model":"kimi-k3.2-flash[1m]","api_key":""}
+  }
+}
 ```
 
 app 启动命令会使用所选 profile 和可选 workspace 打开一个新的 Codex app 实例。桌面 app 只读 `$CODEX_HOME/config.toml`
@@ -612,7 +641,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `kimi` | `k3.1-pro` | api.kimi.com | 8790 | + 派生目录 |
 | `kimi-flash` | `k3.2-flash` | api.kimi.com | 8801 | + 派生目录 |
 | `mimo` | `mimo-v2.6-pro` | token-plan-cn.xiaomimimo.com | 8791 | + 目录补丁 + `json_object` 降级 |
-| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | api.xiaomimimo.com | 8794 | + 目录补丁 + `json_object` 降级 |
+| `mimo-fast` | `mimo-v2.6-pro-ultraspeed` | token-plan-cn.xiaomimimo.com | 8794 | + 目录补丁 + `json_object` 降级 |
 | `mimo-flash` | `mimo-v2.6-flash` | token-plan-cn.xiaomimimo.com | 8793 | + 目录补丁 + `json_object` 降级 |
 | `qwen` | `qwen4-max` | dashscope.aliyuncs.com | 8792 | + 派生目录 + message-id 前缀修正 |
 | `hy` | `hy4` | tokenhub.tencentmaas.com | 8796 | 仓库编写的兼容目录 |
