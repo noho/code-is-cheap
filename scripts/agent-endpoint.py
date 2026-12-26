@@ -220,6 +220,16 @@ def endpoint(provider, runtime, doc=None):
     return connection(provider, runtime, doc)["base_url"]
 
 
+def auto_mode_model(snapshot, provider, runtime, fallback):
+    """Compare raw effective URLs before connection() strips Codex slashes."""
+    sibling = AUTO_MODE_FLASH_SIBLINGS.get(provider)
+    if sibling:
+        flash = snapshot.get(sibling, {}).get(runtime)
+        if flash and flash["base_url"] == snapshot[provider][runtime]["base_url"]:
+            return flash["upstream_model"]
+    return fallback
+
+
 def initialize():
     path = user_path()
     if path.exists() or path.is_symlink():
@@ -277,19 +287,13 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
     value = connection(provider, "claude", snapshot, require_key=True)
     selected = magnitude_settings(value, "claude") if provider == "magnitude" else None
     model = selected["model"] if selected else value["upstream_model"]
-    auto_mode_model = model
-    sibling_id = AUTO_MODE_FLASH_SIBLINGS.get(provider)
-    if sibling_id:
-        flash = snapshot.get(sibling_id, {}).get("claude")
-        if flash and flash["base_url"] == value["base_url"]:
-            auto_mode_model = flash["upstream_model"]
     if selected:
         max_context = str(selected["context"])
         compact_window = str(selected["compact"])
     settings = {
         "ANTHROPIC_BASE_URL": value["base_url"],
         "ANTHROPIC_MODEL": model,
-        "CLAUDE_CODE_AUTO_MODE_MODEL": auto_mode_model,
+        "CLAUDE_CODE_AUTO_MODE_MODEL": auto_mode_model(snapshot, provider, "claude", model),
         **{
             name: model
             for name in [

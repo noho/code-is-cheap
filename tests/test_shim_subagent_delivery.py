@@ -104,10 +104,14 @@ class DeliveryTests(unittest.TestCase):
             r.read1.side_effect = [b'event: response.', b'completed\n', b'']
             responses = [r]
         connection = {'base_url': 'https://example.invalid/v1', 'upstream_model': 'upstream/model', 'api_key': 'FAKE_MANAGED'}
-        with patch.object(shim, 'endpoint_module') as endpoint, patch.object(shim, 'upstream_open', side_effect=responses) as opening:
-            endpoint.return_value.connection.return_value = connection
+        endpoint = shim.endpoint_module()
+        snapshot = {'ds-flash': {'codex': connection}}
+        with (patch.object(endpoint, 'load_endpoints', return_value=snapshot) as load,
+              patch.object(endpoint, 'connection', wraps=endpoint.connection) as resolve,
+              patch.object(shim, 'upstream_open', side_effect=responses) as opening):
             shim.Handler._handle(h)
-            endpoint.return_value.connection.assert_called_once_with('ds-flash', 'codex', require_key=True)
+            load.assert_called_once_with()
+            resolve.assert_called_once_with('ds-flash', 'codex', snapshot, require_key=True)
         return h, opening, responses, body
 
     def test_handler_encoding_model_credentials_stream_and_other_transforms(self):
@@ -215,7 +219,9 @@ class DeliveryTests(unittest.TestCase):
                     with patch.object(shim, 'endpoint_module') as endpoint, patch.object(shim, 'upstream_open', return_value=response) as opening:
                         endpoint.return_value.connection.return_value = {'base_url': 'https://example.invalid/v1', 'upstream_model': 'wire/model', 'api_key': 'FAKE'}
                         shim.Handler._handle(h)
-                        endpoint.return_value.connection.assert_called_once_with(route['endpoint_id'], 'codex', require_key=True)
+                        endpoint.return_value.connection.assert_called_once_with(
+                            route['endpoint_id'], 'codex', endpoint.return_value.load_endpoints.return_value, require_key=True)
+                        endpoint.return_value.auto_mode_model.assert_not_called()
                     req = opening.call_args.args[0]
                     actual = json.loads(shim.DECODERS.get(encoding, lambda b: b)(req.data))
                     expected, _ = shim.fix_agent_messages(raw)

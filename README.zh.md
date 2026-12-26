@@ -148,7 +148,7 @@ bash install-code-is-cheap.sh
 
 **已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）。对于 Kimi，请将 `default.kimi.codex.upstream_model` 从 `kimi-k3` 更新为 `k3.1-pro`，将 `default.kimi.claude.upstream_model` 从 `kimi-k3[1m]` 更新为 `k3.1-pro[1m]`。删除 `default.kimi` 也可恢复工厂默认模型，同时会恢复默认 URL 和空 key。如果旧版 Kimi 会话记录的逻辑模型是 `k3`，直接运行 `codex resume <session-id>` 恢复会话后仍会使用 `k3`，因为 shim 已不再改写 `k3`，而网关仍接受该模型名。要切换到 `k3.1-pro`，请运行 `kimi_codex resume <session-id>` 恢复会话，或新建 Kimi 会话。
 
-若要直接启动新增的 `kimi-flash`、`minimax-flash`、`qwen-flash`、`hy-flash`，还要添加包含非空 `api_key` 的连接条目。端点 URL 相同时，可复用对应父 provider 的 API key；分类器 sibling 查找本身从不读取 sibling key。私有 flash 条目若保持工厂默认，其 key 为空，仍可提供分类器模型，但直接启动需要有效非空 key。
+直接启动 Flash provider 需要非空 `api_key`。若只用于 Codex 自动审批或 Claude 自动模式分类，Flash 工厂默认条目即使 key 为空也能提供模型。每个云端 `override` 仍须填写非空 key，包括 Flash 的覆盖项。
 
 临时停用单个 runtime 的覆盖时，可将 `override.ds-flash.codex` 改名为 `override.ds-flash.codex-bak` 或任意其他未识别的 runtime 名称，例如 `override.ds-flash.saved`。同级 `claude` 和其他 provider 的覆盖保持激活。停用某个 provider 的覆盖时，可将 `override.ds-flash` 改名为未识别的名称，例如 `override.ds-flash-bak` 或 `override.overrideds-flash-bak`。停用全部覆盖时，将根节点 `override` 改名为 `overridexxx`，保留 `default`。空的 override-provider 对象（`"ds-flash": {}`）或所有 runtime 名称均未识别的对象都不提供任何覆盖。受影响的连接回退到你完整的 default 连接三元组，缺少的连接再使用程序默认资源。恢复精确的受识别名称后，会重新校验并启用保存的覆盖；helper 不修改私有文件。
 
@@ -173,7 +173,11 @@ bash install-code-is-cheap.sh
 
 编辑初始化文件时保留已有的 `default`，只添加 override；上面的空块仅为缩短示例。Codex 的 `base_url` 是完整 Responses API base URL，不含 `/responses`；Claude 使用 Anthropic API base URL，不含 `/v1/messages`，准确传递 `upstream_model`，不额外追加 `[1m]`。两者沿用现有 Bearer 鉴权方式。不转换 API 协议，网关必须支持对应 API/模型以及流式响应、工具调用。保留现有 profile 的上下文限制和 catalog 元数据，切换前需确认网关支持这些能力。
 
-对于云端 provider，Claude 启动时读取一份连接快照，只将选定 token 交给 Claude 进程，不放进 argv/settings JSON。Codex 云端保留逻辑模型卡/catalog 和 loopback provider ID；shim 每次请求读取一致的 URL/模型/key 快照，将普通逻辑模型和 `codex-auto-review` 映射到配置的上游模型，并自行添加选定 Bearer token。普通流式请求不会被缓冲，guardian 的重试行为单独保留。拒绝上游重定向，避免向其他地址转发 key。云端连接修改后下一次请求直接生效，无需 sync 或重启服务，App 会话也适用。
+对于云端 provider，Claude 启动时读取一份连接快照，只将选定 token 交给 Claude 进程，不放进 argv/settings JSON。Codex shim 每次请求都从工厂默认值和私有配置读取一份新快照，App 会话也适用。普通请求使用所选 provider 配置的模型，保持流式转发。shim 自行添加所选 provider 必需的 Bearer token，并拒绝上游重定向。连接修改后下一次请求直接生效，无需 sync 或重启服务。
+
+**Codex 自动审批。** Codex 保留原生 `codex-auto-review` 身份、模型目录和审批策略。对于 shim 托管的 `mimo`、`glm`、`qwen`、`hy`、`minimax` 和 `kimi` 路由，仅当双方实际生效的 Codex `base_url` 字符串完全相同时，guardian 才使用对应 `-flash` provider 的 **Codex** `upstream_model`。shim 在去除末尾斜杠前比较 URL，即使只多一个斜杠也会沿用主模型。缺少对应的 Flash 条目或映射时也沿用所选模型。Flash 路由、`mimo-fast`、`ds-flash` 和非托管路由的行为不变。
+
+guardian 沿用所选路由的 URL、密钥及传输设置，不要求也不使用 Flash 条目的密钥。shim 仍会缓冲审批响应，重试时使用同一个模型。若网关拒绝 Flash 模型或所选密钥无权访问，shim 会转发错误，不会换模型重试。
 
 Claude 启动器清除继承的 `CLAUDE_CODE_AUTO_MODE_MODEL`，并在 `--settings` 的 `env` 中设置该变量。自动模式分类器默认使用本次启动的模型，`magnitude` 使用动态发现的模型。仅当双方实际生效的 Claude `base_url` 字符串完全相同时，`mimo`、`glm`、`kimi`、`qwen`、`hy`、`minimax` 才分别使用 `mimo-flash`、`glm-flash`、`kimi-flash`、`qwen-flash`、`hy-flash`、`minimax-flash` 的 Claude `upstream_model`（默认为 `mimo-v2.6-flash[1m]`、`glm-5.3-flash`、`k3.2-flash[1m]`、`qwen3.8-flash[1m]`、`hy4-flash`、`MiniMax-M3.1-Flash[1m]`）。`mimo-fast` 及其他没有 flash sibling 的 provider 保留自身模型。sibling 查找仅使用 sibling 实际生效的 `upstream_model` 和精确的 `base_url` 匹配；查找本身既不要求也不使用 sibling 的 API key，鉴权仍使用所选 provider 的令牌。严格的 `override` 校验仍要求每个云端 override 提供非空 `api_key`，因此当父 provider 与其 flash sibling 都通过 `override` 配置时，两项都必须填写 key。
 
@@ -569,7 +573,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 `unfunction gpt-6-astra-xhigh_codex gpt-6-astra-xhigh_codex_app`，再 `source ~/.zshrc` 加载新函数；
 仅 source 不会删除旧函数。重新打开 Agent 会话以加载更新后的 skills。
 
-| Profile | 模型 | 网关 | shim 端口 | 网关修复 |
+| Profile | 会话模型 | 网关 | shim 端口 | 网关修复 |
 | --- | --- | --- | --- | --- |
 | `ds-flash` | `deepseek-flash` | api.deepseek.com | 8788 | 改模型名 + 原生 Agent 消息适配 + 目录补丁 |
 | `glm` | `glm-5.4` | open.bigmodel.cn | 8789 | 改模型名 + 派生目录 |

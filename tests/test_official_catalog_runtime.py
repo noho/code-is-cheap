@@ -147,11 +147,12 @@ def final_item(text):
 
 
 class Fixture:
-    def __init__(self,case,profile,approval=None,host_false=False,kernel=False):
+    def __init__(self,case,profile,approval=None,host_false=False,kernel=False,flash_sibling=None):
         evidence=os.environ.get('OFFICIAL_CATALOG_EVIDENCE_DIR')
         if evidence: Path(evidence).mkdir(parents=True,exist_ok=True)
         self.root=Path(tempfile.mkdtemp(prefix=f'official-{case}-',dir=evidence or '/private/tmp')).resolve()
         self.profile=profile; self.approval=approval; self.host_false=host_false; self.kernel=kernel
+        self.flash_sibling=flash_sibling
         self.errors=[]; self.requests=[]; self.session_requests=0; self.guardian_requests=0
         self.root.joinpath('fixture.json').write_text(json.dumps(dict(case=case,profile=profile,approval=approval,host_false=host_false,kernel=kernel,external_provider_requests=0)))
         for name in ('home/.codex','home/.config/agent-tools','bin','work','sinks','sqlite','tmp'):
@@ -201,12 +202,13 @@ class Fixture:
                     append_json(fixture.root/'upstream.jsonl',rec); fixture.requests.append(rec)
                     endpoint=self.path.split('/')[2]
                     assert self.path==f'/fixture/{endpoint}/v1/responses'
-                    assert endpoint in PROFILE_IDS
-                    assert req['model']==f'fixture-wire-{endpoint}'
+                    assert endpoint==fixture.profile
                     assert rec['headers']['authorization']==f'Bearer fixture-key-{endpoint}'
                     # Guardian identity observed at ingress, before remapping.
                     ingress=[json.loads(line) for line in (fixture.root/'ingress.jsonl').read_text().splitlines()]
                     guardian=ingress[-1]['body']['model']=='codex-auto-review'
+                    expected=fixture.flash_sibling if guardian and fixture.flash_sibling else endpoint
+                    assert req['model']==f'fixture-wire-{expected}'
                     if guardian:
                         fixture.guardian_requests+=1
                         if fixture.approval=='error': self.send_error(400,'SYNTHETIC_GUARDIAN_HTTP_ERROR'); return
@@ -246,6 +248,8 @@ class Fixture:
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         port=self.server.server_port; (self.root/'upstream-port').write_text(str(port))
         connections={k:dict(base_url=f'http://127.0.0.1:{port}/fixture/{k}/v1',upstream_model=f'fixture-wire-{k}',api_key=f'fixture-key-{k}') for k in PROFILE_IDS}
+        if self.flash_sibling:
+            connections[self.flash_sibling]['base_url']=connections[self.profile]['base_url']
         connections['magnitude']=dict(base_url=f'http://127.0.0.1:{port}/inference/v1',upstream_model='fixture-wire-magnitude',api_key='')
         (self.root/'connections.json').write_text(json.dumps(connections))
         endpoint=self.root/'home/.config/agent-tools/endpoints.json'
@@ -382,7 +386,8 @@ class OfficialRuntimeTests(unittest.TestCase):
         for before,after in zip(ingress,fixture.requests):
             original=before['body']; wire=after['body']
             self.assertIn(original['model'],(logical,'codex-auto-review'))
-            self.assertEqual(wire['model'],'fixture-wire-'+fixture.profile)
+            expected=fixture.flash_sibling if original['model']=='codex-auto-review' and fixture.flash_sibling else fixture.profile
+            self.assertEqual(wire['model'],'fixture-wire-'+expected)
             self.assertEqual(after['headers']['authorization'],'Bearer fixture-key-'+fixture.profile)
             self.assertNotIn('fixture-key',before['headers'].get('authorization',''))
             self.assertEqual(original.get('instructions'),wire.get('instructions'))
@@ -475,8 +480,9 @@ class OfficialRuntimeTests(unittest.TestCase):
         self.assertEqual(result['logs']['output'],str(f.root/'sinks/events.jsonl'))
         self.assertIn('final_answer',result)
 
-    def approval_case(self,profile,outcome):
-        f=self.fixture(profile+'-'+outcome,profile,approval=outcome); done=f.run()
+    def approval_case(self,profile,outcome,flash_sibling=None):
+        case=profile+'-'+outcome+('-shared-url' if flash_sibling else '')
+        f=self.fixture(case,profile,approval=outcome,flash_sibling=flash_sibling); done=f.run()
         self.assertEqual(done.returncode,0,(str(f.root),done.stdout,done.stderr))
         result=json.loads(done.stdout); self.assertEqual(result['runtime_exit_code'],done.returncode)
         self.assertGreater(f.guardian_requests,0)
@@ -495,6 +501,7 @@ class OfficialRuntimeTests(unittest.TestCase):
     def test_direct_guardian_allow(self):self.approval_case('ds-flash','allow')
     def test_direct_guardian_deny(self):self.approval_case('ds-flash','deny')
     def test_lite_guardian_allow(self):self.approval_case('mimo','allow')
+    def test_lite_guardian_shared_url(self):self.approval_case('mimo','allow',flash_sibling='mimo-flash')
     def test_lite_guardian_deny(self):self.approval_case('mimo','deny')
     def test_guardian_http_error_fail_closed(self):self.approval_case('ds-flash','error')
 
