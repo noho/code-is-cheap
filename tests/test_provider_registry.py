@@ -47,14 +47,14 @@ class ProviderRegistryTests(unittest.TestCase):
     def test_registry_and_shim_route_ports_are_unique_and_contiguous(self) -> None:
         providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
         routes = json.loads((ROOT / "codex-agent/shim-routes.json").read_text())["routes"]
-        expected = list(range(8788, 8801))
+        expected = list(range(8788, 8802))
         registry_ports = [
             urlsplit(provider["base_url"]).port
             for provider_id, provider in providers.items()
             if provider_id != "magnitude"
         ]
         route_ports = [route["port"] for route in routes]
-        self.assertEqual(len(providers), 14)
+        self.assertEqual(len(providers), 15)
         self.assertEqual(len(registry_ports), len(set(registry_ports)))
         self.assertEqual(sorted(registry_ports), expected)
         self.assertEqual(len(route_ports), len(set(route_ports)))
@@ -124,6 +124,12 @@ class ProviderRegistryTests(unittest.TestCase):
                 "hy-flash", "hy_flash", "hy4-flash", "high",
                 1048576, 786432, 8800, "/v1", default_flags, "786432",
                 "ClaudeAgent-HY-Flash", "CodexAgent-HY-Flash",
+            ),
+            (
+                "kimi-flash", "kimi_flash", "k3.2-flash", "max",
+                1048576, 786432, 8801, "/coding/v1",
+                default_flags | {"native_agent_request_flatten": True, "native_agent_response_restore": True},
+                "786432", "ClaudeAgent-Kimi-Flash", "CodexAgent-Kimi-Flash",
             ),
         )
         for (
@@ -199,6 +205,7 @@ class ProviderRegistryTests(unittest.TestCase):
             "hy": "786432",
             "hy-flash": "786432",
             "kimi": "786432",
+            "kimi-flash": "786432",
             "magnitude": "229376",
             "mimo": "786432",
             "mimo-fast": "786432",
@@ -226,7 +233,7 @@ class ProviderRegistryTests(unittest.TestCase):
             [f"{provider}={window}" for provider, window in expected.items()],
         )
 
-    def test_upgraded_glm_and_qwen_models_flow_to_cards_and_routes(self) -> None:
+    def test_upgraded_glm_kimi_and_qwen_models_flow_to_cards_and_routes(self) -> None:
         providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
         routes = {
             route["endpoint_id"]: route
@@ -235,6 +242,7 @@ class ProviderRegistryTests(unittest.TestCase):
         for profile, provider_id, model, port, prefix in (
             ("glm", "glm", "glm-5.4", 8789, "/api/v1"),
             ("glm-flash", "glm_flash", "glm-5.3-flash", 8795, "/api/v1"),
+            ("kimi", "kimi", "k3.1-pro", 8790, "/coding/v1"),
             ("qwen", "qwen", "qwen4-max", 8792, "/compatible-mode/v1"),
         ):
             with self.subTest(profile=profile):

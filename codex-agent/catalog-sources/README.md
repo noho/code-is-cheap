@@ -31,7 +31,8 @@ existing compatible native direct-session fallback. GPT/business are unchanged.
 | glm-flash | glm-5.3 | glm-5.3-flash (derived) | 1048576 / 786432 |
 | hy | hy4 (repository-authored) | hy4 | 1048576 / 786432 |
 | hy-flash | hy4-flash (repository-authored) | hy4-flash | 1048576 / 786432 |
-| kimi | k3 | k3 | 1048576 / 786432 |
+| kimi | k3 | k3.1-pro (derived) | 1048576 / 786432 |
+| kimi-flash | k3 | k3.2-flash (derived) | 1048576 / 786432 |
 | mimo | mimo-v2.6-pro | mimo-v2.6-pro | 1048576 / 786432 |
 | mimo-fast | mimo-v2.6-pro-ultraspeed | mimo-v2.6-pro-ultraspeed | 1048576 / 786432 |
 | mimo-flash | mimo-v2.6-flash | mimo-v2.6-flash | 1048576 / 786432 |
@@ -40,18 +41,19 @@ existing compatible native direct-session fallback. GPT/business are unchanged.
 | qwen | qwen3.8-max | qwen4-max (derived) | 983616 / 737712 |
 | qwen-flash | qwen3.8-flash | qwen3.8-flash | 983616 / 737712 |
 
-GLM and Qwen use explicitly user-authorized derived identities. `glm` derives
+GLM, Kimi and Qwen use user-authorized derived identities. `glm` derives
 `glm-5.4` and `glm-flash` derives `glm-5.3-flash` from the tracked official
 `glm-5.3` entry; no official GLM 5.4 snapshot is claimed. `qwen` derives
 `qwen4-max` from the tracked official `qwen3.8-max` entry; no official Qwen 4
 snapshot is claimed. Each derivation deep-copies the donor and changes only
 slug, display_name and description. `qwen-flash` maps directly to the tracked
 official `qwen3.8-flash` entry without an identity rewrite. GLM Flash does not
-switch to Turbo. Kimi's card and shim logical slug are `k3`; the endpoint
-resolver continues to own upstream URL, model and key (including its existing
-factory wire default).
+switch to Turbo. Both `kimi` and `kimi-flash` derive their identities from the
+tracked official `k3` entry. The repository claims no official `k3.1-pro` or
+`k3.2-flash` snapshot. The Codex factory wire models match the selected slugs.
+The endpoint resolver owns the upstream URL, model and key.
 
-All nine official-snapshot card efforts remain `max`. Repository-authored Hy and
+All ten official-snapshot card efforts remain `max`. Repository-authored Hy and
 Hy Flash cards select `high`, while MiniMax and MiniMax Flash select `max`.
 Official supported-level lists/defaults are preserved. MiMo's snapshot omits max
 and the user reports official max confirmation; Qwen's snapshot advertises

@@ -147,6 +147,14 @@ class EndpointTests(unittest.TestCase):
     def test_flash_factory_connections_and_model_upgrades_are_installed_without_keys(self):
         module = shim.endpoint_module()
         expected = {
+            "kimi": {
+                "codex": ("https://api.kimi.com/coding/v1", "k3.1-pro"),
+                "claude": ("https://api.kimi.com/coding/", "k3.1-pro[1m]"),
+            },
+            "kimi-flash": {
+                "codex": ("https://api.kimi.com/coding/v1", "k3.2-flash"),
+                "claude": ("https://api.kimi.com/coding/", "k3.2-flash[1m]"),
+            },
             "minimax-flash": {
                 "codex": ("https://api.minimax.cn/v1", "MiniMax-M3.1-Flash"),
                 "claude": ("https://api.minimax.cn/anthropic", "MiniMax-M3.1-Flash[1m]"),
@@ -171,7 +179,8 @@ class EndpointTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             module.connection(provider, runtime, require_key=True)
             for parent, sibling in (
-                ("minimax", "minimax-flash"), ("qwen", "qwen-flash"), ("hy", "hy-flash"),
+                ("kimi", "kimi-flash"), ("minimax", "minimax-flash"),
+                ("qwen", "qwen-flash"), ("hy", "hy-flash"),
             ):
                 for runtime in ("codex", "claude"):
                     with self.subTest(parent=parent, sibling=sibling, runtime=runtime):
@@ -185,6 +194,8 @@ class EndpointTests(unittest.TestCase):
     def test_legacy_private_defaults_shadow_factory_model_upgrades_until_removed(self):
         module = shim.endpoint_module()
         models = (
+            ("kimi", "codex", "kimi-k3", "k3.1-pro"),
+            ("kimi", "claude", "kimi-k3[1m]", "k3.1-pro[1m]"),
             ("glm", "codex", "glm-5.3", "glm-5.4"),
             ("glm", "claude", "glm-5.3", "glm-5.4"),
             ("qwen", "codex", "qwen3.8-max", "qwen4-max"),
@@ -202,6 +213,7 @@ class EndpointTests(unittest.TestCase):
                         module.connection(provider, runtime, active)["upstream_model"],
                         old_model,
                     )
+            del legacy["default"]["kimi"]
             del legacy["default"]["glm"]
             del legacy["default"]["qwen"]
             path.write_text(json.dumps(legacy))
@@ -750,7 +762,8 @@ class EndpointTests(unittest.TestCase):
             "glm-flash": "glm-5.3-flash",
             "hy": "hy4-flash",
             "hy-flash": "hy4-flash",
-            "kimi": "kimi-k3[1m]",
+            "kimi": "k3.2-flash[1m]",
+            "kimi-flash": "k3.2-flash[1m]",
             "minimax": "MiniMax-M3.1-Flash[1m]",
             "minimax-flash": "MiniMax-M3.1-Flash[1m]",
             "mimo": "mimo-v2.6-flash[1m]",
@@ -771,6 +784,7 @@ class EndpointTests(unittest.TestCase):
         mapped = (
             ("mimo", "mimo-flash"),
             ("glm", "glm-flash"),
+            ("kimi", "kimi-flash"),
             ("qwen", "qwen-flash"),
             ("hy", "hy-flash"),
             ("minimax", "minimax-flash"),
@@ -779,6 +793,7 @@ class EndpointTests(unittest.TestCase):
             ("mimo-fast", "mimo-flash"),
             ("qwen-flash", "qwen"),
             ("hy-flash", "hy"),
+            ("kimi-flash", "kimi"),
         )
         mapped_providers = dict(mapped)
         for provider, sibling in mapped + unmapped:
@@ -797,6 +812,7 @@ class EndpointTests(unittest.TestCase):
         for provider, sibling in (
             ("mimo", "mimo-flash"),
             ("glm", "glm-flash"),
+            ("kimi", "kimi-flash"),
             ("qwen", "qwen-flash"),
             ("hy", "hy-flash"),
             ("minimax", "minimax-flash"),
@@ -815,7 +831,7 @@ class EndpointTests(unittest.TestCase):
             patch.dict(os.environ, {"HOME": temp}, clear=True),
             patch.object(module, "exec_native") as execute,
         ):
-            for provider in ("mimo", "glm", "qwen", "hy", "minimax"):
+            for provider in ("mimo", "glm", "kimi", "qwen", "hy", "minimax"):
                 with self.subTest(provider=provider):
                     selected = conn(
                         "https://gateway.example/anthropic", f"selected-{provider}", "selected-key"
@@ -2122,7 +2138,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
         self.assertEqual(json.loads(done.stdout)['runtime_exit_code'],0)
 
     def test_flash_runner_providers_dispatch_to_canonical_launchers(self):
-        providers = ("qwen-flash", "hy-flash", "minimax-flash")
+        providers = ("qwen-flash", "hy-flash", "minimax-flash", "kimi-flash")
         tools = self.home / "flash-launchers.zsh"
         lines = ["_agent_tools_runner_contract() { print -r -- pre-exec-error-v1; }"]
         lines += [

@@ -186,9 +186,9 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual([r['agent_message_fix'] for r in shim.load_routes()], [False, True])
         routes = json.loads((ROOT / 'codex-agent/shim-routes.json').read_text())['routes']
         self.assertEqual({r['endpoint_id'] for r in routes if r.get('agent_message_fix')},
-                         {'ds-flash', 'glm', 'glm-flash', 'hy', 'hy-flash', 'kimi', 'minimax',
+                         {'ds-flash', 'glm', 'glm-flash', 'hy', 'hy-flash', 'kimi', 'kimi-flash', 'minimax',
                           'minimax-flash', 'mimo', 'mimo-fast', 'mimo-flash', 'qwen', 'qwen-flash'})
-        self.assertEqual(len(routes), 13)
+        self.assertEqual(len(routes), 14)
         self.assertFalse(any(r.get('drop_tools_item') for r in routes))
 
     def test_all_routes_preserve_native_items_and_existing_transform_contracts(self):

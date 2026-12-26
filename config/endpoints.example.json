@@ -39,12 +39,24 @@
     "kimi": {
       "codex": {
         "base_url": "https://api.kimi.com/coding/v1",
-        "upstream_model": "kimi-k3",
+        "upstream_model": "k3.1-pro",
         "api_key": ""
       },
       "claude": {
         "base_url": "https://api.kimi.com/coding/",
-        "upstream_model": "kimi-k3[1m]",
+        "upstream_model": "k3.1-pro[1m]",
+        "api_key": ""
+      }
+    },
+    "kimi-flash": {
+      "codex": {
+        "base_url": "https://api.kimi.com/coding/v1",
+        "upstream_model": "k3.2-flash",
+        "api_key": ""
+      },
+      "claude": {
+        "base_url": "https://api.kimi.com/coding/",
+        "upstream_model": "k3.2-flash[1m]",
         "api_key": ""
       }
     },

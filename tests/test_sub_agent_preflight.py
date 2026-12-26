@@ -15,8 +15,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PREFLIGHT = ROOT / "scripts/sub-agent-preflight"
 BODY = "Goal\nInspect the CANARY concept and token validation.\nNon-goals\nNo dispatch.\nStop condition\nFinish setup.\n"
-CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max".replace(" ", "\n") + "\n"
-CLAUDE_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi glm glm-flash magnitude hy hy-flash minimax minimax-flash".replace(" ", "\n") + "\n"
+CODEX_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi kimi-flash glm glm-flash hy hy-flash minimax minimax-flash magnitude gpt-6-astra gpt-6-astra-x gpt-6-astra-max gpt-6-sol gpt-6-sol-x gpt-6-sol-max gpt-6-luna business business-x business-max".replace(" ", "\n") + "\n"
+CLAUDE_PROVIDERS = "ds-flash mimo mimo-fast mimo-flash qwen qwen-flash kimi kimi-flash glm glm-flash magnitude hy hy-flash minimax minimax-flash".replace(" ", "\n") + "\n"
 
 
 class PreflightTests(unittest.TestCase):

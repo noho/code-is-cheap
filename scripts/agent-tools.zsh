@@ -43,6 +43,7 @@ _claude_agent_title() {
     qwen)  print -r -- "ClaudeAgent-Qwen" ;;
     qwen-flash) print -r -- "ClaudeAgent-Qwen-Flash" ;;
     kimi)  print -r -- "ClaudeAgent-Kimi" ;;
+    kimi-flash) print -r -- "ClaudeAgent-Kimi-Flash" ;;
     glm)   print -r -- "ClaudeAgent-GLM" ;;
     glm-flash) print -r -- "ClaudeAgent-GLM-Flash" ;;
     magnitude) print -r -- "ClaudeAgent-Magnitude" ;;
@@ -64,7 +65,7 @@ _claude_agent_base_url() { _agent_tools_base_url "$1" claude; }
 
 _claude_agent_compact_window() {
   case "$1" in
-    ds-flash|mimo|mimo-fast|mimo-flash|kimi|glm|glm-flash|hy|hy-flash) print -r -- "786432" ;;
+    ds-flash|mimo|mimo-fast|mimo-flash|kimi|kimi-flash|glm|glm-flash|hy|hy-flash) print -r -- "786432" ;;
     qwen|qwen-flash)         print -r -- "737712" ;;
     minimax|minimax-flash) print -r -- "524288" ;;
     magnitude)                 print -r -- "229376" ;;
@@ -143,6 +144,7 @@ mimo-flash_claude() { _claude_agent_launch mimo-flash "$@"; }
 qwen_claude()  { _claude_agent_launch qwen "$@"; }
 qwen-flash_claude() { _claude_agent_launch qwen-flash "$@"; }
 kimi_claude()  { _claude_agent_launch kimi "$@"; }
+kimi-flash_claude() { _claude_agent_launch kimi-flash "$@"; }
 glm_claude()   { _claude_agent_launch glm "$@"; }
 glm-flash_claude() { _claude_agent_launch glm-flash "$@"; }
 magnitude_claude() { _claude_agent_launch magnitude "$@"; }
@@ -176,6 +178,7 @@ _codex_agent_title() {
     qwen)     print -r -- "CodexAgent-Qwen" ;;
     qwen-flash) print -r -- "CodexAgent-Qwen-Flash" ;;
     kimi)     print -r -- "CodexAgent-Kimi" ;;
+    kimi-flash) print -r -- "CodexAgent-Kimi-Flash" ;;
     glm)      print -r -- "CodexAgent-GLM" ;;
     glm-flash) print -r -- "CodexAgent-GLM-Flash" ;;
     hy) print -r -- "CodexAgent-HY" ;;
@@ -208,6 +211,7 @@ _codex_agent_shim_port() {
     qwen-flash) print -r -- "8799" ;;
     hy-flash) print -r -- "8800" ;;
     kimi) print -r -- "8790" ;;
+    kimi-flash) print -r -- "8801" ;;
     mimo) print -r -- "8791" ;;
     mimo-fast) print -r -- "8794" ;;
     mimo-flash) print -r -- "8793" ;;
@@ -525,6 +529,7 @@ minimax-flash_codex() { _codex_agent_launch minimax-flash "$@"; }
 qwen_codex()     { _codex_agent_launch qwen "$@"; }
 qwen-flash_codex() { _codex_agent_launch qwen-flash "$@"; }
 kimi_codex()     { _codex_agent_launch kimi "$@"; }
+kimi-flash_codex() { _codex_agent_launch kimi-flash "$@"; }
 glm_codex()      { _codex_agent_launch glm "$@"; }
 glm-flash_codex() { _codex_agent_launch glm-flash "$@"; }
 magnitude_codex()    { _codex_agent_launch magnitude "$@"; }
@@ -551,6 +556,7 @@ minimax-flash_codex_app() { _codex_agent_app minimax-flash "$@"; }
 qwen_codex_app()     { _codex_agent_app qwen "$@"; }
 qwen-flash_codex_app() { _codex_agent_app qwen-flash "$@"; }
 kimi_codex_app()     { _codex_agent_app kimi "$@"; }
+kimi-flash_codex_app() { _codex_agent_app kimi-flash "$@"; }
 glm_codex_app()      { _codex_agent_app glm "$@"; }
 glm-flash_codex_app() { _codex_agent_app glm-flash "$@"; }
 magnitude_codex_app()    { _codex_agent_app magnitude "$@"; }
