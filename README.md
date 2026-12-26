@@ -155,7 +155,7 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 - `override`: optional connections with the same provider/runtime nesting. An override replaces **all three fields together**, so a new gateway cannot inherit an old gateway's key. Other runtimes/providers keep their defaults. Delete that runtime's override to revert.
 - Missing files or omitted runtime connections use program defaults. A cloud launch still requires a nonempty key in the effective connection; backup data and inherited environment keys cannot supply it. Empty strings do not mean inheritance.
 
-**Upgrade note for existing installations:** Sync never modifies your private `~/.config/agent-tools/endpoints.json`, and entries in its `default` object shadow factory defaults. Manually update `default.glm.{codex,claude}.upstream_model` from `glm-5.3` to `glm-5.4` (or remove `default.glm` to inherit the factory default), update `default.qwen.codex.upstream_model` to `qwen4-max` and `default.qwen.claude.upstream_model` to `qwen4-max[1m]` (or remove `default.qwen`). For Kimi, update `default.kimi.codex.upstream_model` from `kimi-k3` to `k3.1-pro` and `default.kimi.claude.upstream_model` from `kimi-k3[1m]` to `k3.1-pro[1m]`. Removing `default.kimi` also restores the factory models, along with the factory URLs and empty keys. If a Kimi session recorded `k3` as its logical model, plain `codex resume <session-id>` keeps it on `k3` because the shim no longer rewrites `k3` and the gateway still accepts it. To switch to `k3.1-pro`, run `kimi_codex resume <session-id>` or start a new Kimi chat.
+**Upgrade note for existing installations:** Sync never modifies your private `~/.config/agent-tools/endpoints.json`, and entries in its `default` object shadow factory defaults. Manually update `default.glm.{codex,claude}.upstream_model` from `glm-5.3` to `glm-5.4` (or remove `default.glm` to inherit the factory default), update `default.qwen.codex.upstream_model` to `qwen4-max` and `default.qwen.claude.upstream_model` to `qwen4-max[1m]` (or remove `default.qwen`). For Kimi, update `default.kimi.codex.upstream_model` from `kimi-k3` to `k3.1-pro` and `default.kimi.claude.upstream_model` from `kimi-k3[1m]` to `k3.1-pro[1m]`. Removing `default.kimi` also restores the factory models, along with the factory URLs and empty keys.
 
 Direct launches of Flash providers require a non-empty `api_key`. If you use Flash only for Codex approval review or Claude auto mode classification, the factory Flash entry can supply the model with its key left empty. Every cloud `override` still requires a non-empty key, including a Flash override.
 
@@ -302,12 +302,12 @@ If `install.sh` completed successfully, skip the manual deployment steps in this
 The versioned sources are `scripts/agent-tools.zsh`, `scripts/claude-agent-run`, `scripts/codex-agent-run`, and `scripts/agy-agent-run`. Their
 installed copies live under `~/.config/zsh` and `~/.local/bin`; edit the repository sources and sync them rather than
 editing installed copies.
-`sync-agent-tools.sh` also installs the URL helper, the Magnitude discovery module `magnitude_discovery.py`, default URL resources and the manual legacy recovery tool `repair-codex-reasoning-history.py` to `~/.local/bin`.
+`sync-agent-tools.sh` also installs the URL helper, the Magnitude discovery module `magnitude_discovery.py` and default URL resources to `~/.local/bin`.
 
 Prerequisites:
 
 - `zsh`, `claude`, `codex`, `jq`, and `curl` are available on `PATH` (`agy` is optional and required only when invoking `*_agy` launchers or `agy-agent-run`, using your authenticated local Antigravity CLI login).
-- `python3` 3.11 or newer is required for URL resolution, connection helpers/runners and the standalone manual legacy recovery tool; `agent-endpoint.py` must be on `PATH` alongside the runners.
+- `python3` 3.11 or newer is required for URL resolution and connection helpers/runners; `agent-endpoint.py` must be on `PATH` alongside the runners.
 - `~/.local/bin` is on `PATH` so the child-agent runners can be invoked by name.
 - The selected cloud runtime has a nonempty `api_key` in the private connection JSON.
 - Each Codex profile has its model card deployed at `~/.codex/<agent-id>.config.toml` (Business cards live at `~/.codex-agent/business/<agent-id>.config.toml`).
@@ -337,8 +337,8 @@ Available launchers:
 
 | Runtime | Launcher prefixes | Commands |
 | --- | --- | --- |
-| Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `qwen-flash`, `kimi`, `kimi-flash`, `glm`, `glm-flash`, `magnitude`, `hy`, `hy-flash`, `minimax`, `minimax-flash` | `<prefix>_claude [args...]` |
-| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `qwen-flash`, `kimi`, `kimi-flash`, `glm`, `glm-flash`, `hy`, `hy-flash`, `minimax`, `minimax-flash`, `magnitude`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business`, `business-x`, `business-max` | `<prefix>_codex [args...]` |
+| Claude Code | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `qwen-flash`, `kimi`, `kimi-flash`, `glm`, `glm-flash`, `magpie`, `magnitude`, `hy`, `hy-flash`, `minimax`, `minimax-flash` | `<prefix>_claude [args...]` |
+| Codex CLI | `ds-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `qwen`, `qwen-flash`, `kimi`, `kimi-flash`, `glm`, `glm-flash`, `hy`, `hy-flash`, `minimax`, `minimax-flash`, `magpie`, `magnitude`, `gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`, `business`, `business-x`, `business-max` | `<prefix>_codex [args...]` |
 | Codex app | All Codex CLI prefixes | `<prefix>_codex_app [workspace]` or `<prefix>_codex app [workspace]` |
 | Antigravity (`agy`) | `neon`, `neon-x`, `carbon`, `hydrogen`, `hydrogen-x` | `<prefix>_agy [args...]` |
 
@@ -363,7 +363,7 @@ Token Plan override examples below replace the complete URL/model/key tuple; key
 }}}
 ```
 
-The app launchers open a new Codex app instance with the selected profile and optional workspace. The desktop app reads `$CODEX_HOME/config.toml` in full (no `-p` layering), so each shared-account app instance gets its own **composed home** under its user-data directory (shared base + the selected model card, composed idempotently at launch by `compose-codex-app-config.py`) — the app starts on the selected model. These app homes have separate session histories. To select another model for a CLI conversation, use the shared-home CLI with an explicit profile, for example `gpt-6-sol_codex resume <session-id>` or `codex resume -p gpt-6-sol <session-id>`. Codex handles compatibility: same-provider model changes can warn; a different provider can make the saved thread read-only and offer continuation in a new chat (see below).
+The app launchers open a new Codex app instance with the selected profile and optional workspace. The desktop app reads `$CODEX_HOME/config.toml` in full (no `-p` layering), so each shared-account app instance gets its own **composed home** under its user-data directory (shared base + the selected model card, composed idempotently at launch by `compose-codex-app-config.py`) — the app starts on the selected model. These app homes have separate session histories.
 
 ```bash
 mimo_claude --title
@@ -410,6 +410,55 @@ task and appends a brief final-answer instruction. Exactly one non-whitespace `-
 is required; no headings are prescribed. It prints `key=value` and a quoted runnable command on success, no command on
 failure. `--label` is optional. Add `--canary` only when a file-read proof is needed; by default no proof files or arguments
 are created. The token is never printed or embedded in the prompt.
+
+### Interactive Magpie
+
+Start Magpie separately at `http://127.0.0.1:3425`. Use a Codex version with provider
+`model_catalog_url` support (0.180.0 or compatible). For an existing checkout, run
+`./scripts/sync-agent-tools.sh` and `./scripts/sync-codex-agent.sh`, then `source ~/.zshrc`.
+The installer already includes both steps. Magpie needs no provider keys, shim or App login.
+These launchers are interactive only. Runner provider lists and skills stay unchanged.
+
+```zsh
+magpie_claude
+magpie_claude --model 'provider/model'
+magpie_codex
+magpie_codex -m 'provider/model'
+magpie_codex resume "$SESSION_ID"
+magpie_codex resume "$SESSION_ID" -m 'provider/another/model'
+magpie_codex_app --model 'provider/model' "$PWD"
+```
+
+Set `SESSION_ID` to the saved session ID. Codex CLI validates explicit `-m` and `--model` values
+natively, including aliases. For `MAGPIE_MODEL` and explicit Claude or App choices, use exact
+gateway IDs, including all slashes. Hidden models are allowed if the API supports them.
+For new and resumed chats, an explicit model wins over `MAGPIE_MODEL`. Otherwise the launcher
+uses the highest-priority visible gateway model, keeping gateway order for ties.
+Codex resume without a model uses this launcher default. Pass `-m` to resume with a specific model.
+Codex can save TUI preferences, the last model and reasoning effort in `~/.codex/magpie.config.toml`.
+The launcher leaves that file intact and supplies the default with `--model` when needed.
+The App starts without the CLI's reasoning default. Relaunching refreshes the provider and startup
+model, keeps the App's saved reasoning effort and other preferences, and clears stale catalog overrides.
+
+Claude uses its own `/v1/models` list and the gateway root. For this launch only, `magpie_claude`
+disables any user or project `apiKeyHelper` and overrides saved credentials, custom headers and cloud
+switches with local settings and the public `magpie-claude` marker. It reserves `--settings` for these
+overrides and leaves your settings files unchanged.
+All three Magpie launchers add `127.0.0.1` to `NO_PROXY` and `no_proxy` for that launch, preserving
+existing exemptions and proxy settings.
+Codex uses Responses under `/v1` and loads `/v1/codex/models` natively for `/model`.
+All models share provider `magpie`. CLI sessions use `~/.codex`. All Magpie App models share
+`~/.codex-agent/app-data/magpie/home`, separate from the CLI and Business.
+
+If the gateway is unavailable, start it manually and retry. Keep static `model_catalog_json`
+settings in their owning profiles. A shared static catalog blocks the Magpie CLI launch.
+Codex CLI and App launchers check the Magpie provider against the managed registry before discovery.
+Sync refuses to overwrite an existing `model_providers.magpie` outside its managed block.
+
+On upgrade, `sync-agent-tools.sh` removes the obsolete history repair tool only if it is a
+standalone regular file matching the repository's previous SHA-256 checksum. Modified files,
+links, saved sessions and existing backups are left alone. Restoring an older backup skips the
+retired `~/.local/bin/repair-codex-reasoning-history.py` and leaves any local copy in place.
 
 ### Magnitude setup
 
@@ -560,28 +609,15 @@ See [advanced sub-agent calls](skills/sub-agents/references/advanced.md) when se
 Outside Business, managed profiles share one Codex home (`~/.codex`, Codex's default home — it must be a real directory; the desktop app's sandbox rejects symlink components in its writable paths): the base
 `config.toml` carries policy and machine-local runtime state, and each profile is a model card at
 `~/.codex/<agent-id>.config.toml` layered in with `codex -p <agent-id>` — picking a card at launch
-selects the model, and the session pool is shared. Ask Codex to resume through the target model's launcher
-(`gpt-6-sol_codex resume <session-id>`) or pass `-p` explicitly
-(`codex resume -p gpt-6-sol <session-id>`). Plain `codex resume <session-id>` can restore the
-session's last selected model instead of the base config's default. The fifteen
-third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `kimi-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `minimax-flash`, `qwen`, `qwen-flash`, `hy`, `hy-flash`, `magnitude`) and the seven subscription-backed OpenAI
+selects the profile and shares the session pool. Use native `resume`, for example
+`gpt-6-sol_codex resume <session-id>` or `codex resume -p gpt-6-sol <session-id>`. The sixteen
+third-party profiles (`ds-flash`, `glm`, `glm-flash`, `kimi`, `kimi-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `minimax-flash`, `qwen`, `qwen-flash`, `hy`, `hy-flash`, `magnitude`, `magpie`) and the seven subscription-backed OpenAI
 profiles (`gpt-6-astra`, `gpt-6-astra-x`, `gpt-6-astra-max`, `gpt-6-sol`, `gpt-6-sol-x`, `gpt-6-sol-max`, `gpt-6-luna`) are versioned in this repository under `codex-agent/profiles/`;
 the CLI and runner share one Business CODEX_HOME across all three tiers (`~/.codex-agent/business`, a separate account). The shared base config remains
 machine-owned except for the marked provider registry managed by this repository.
 
-The launcher forwards native `resume` and its arguments to Codex, including session names, picker options,
-`--help`, `--last`, and prompts. Leading `--resume` and `--resume=<session-id>` are compatibility aliases for
-`resume` and `resume <session-id>`; remaining arguments keep their order and boundaries. Bare `--resume` opens
-the native picker; `--resume=` passes an empty session argument for Codex to interpret. Launchers never inspect or
-repair saved rollouts on resume. `gpt_codex` forwards in the same way through `gpt-6-sol_codex`.
-
-Codex owns provider compatibility and continuation. The official [start/resume documentation](https://learn.chatgpt.com/docs/app-server#start-or-resume-a-thread)
-describes provider mismatch rejecting input to the original thread; switching models within one provider has a separate warning.
-In the current TUI observed by the user, a provider mismatch makes the saved thread read-only and offers
-`c` to continue in a new chat. That new chat receives a prompt to read the saved conversation transcript and continue.
-Follow the action offered by your installed Codex version; UI wording and shortcuts can vary. This does not promise
-transfer of all internal state or tool execution, and the observed TUI flow is not necessarily app-server `thread/fork`.
-The launcher leaves that flow to Codex without changing session metadata or selecting the action automatically.
+Launchers pass native `resume` arguments through to Codex, including session names, picker options,
+`--help`, `--last` and prompts. Codex handles provider compatibility and session history.
 
 `gpt-6-astra` is kept for important, low-volume work; `gpt-6-sol` runs the high-volume daily tasks and
 `gpt-6-luna` the low-cost bulk work. Astra and Sol each have three providers: the base name uses high,
@@ -635,6 +671,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `minimax-flash` | `MiniMax-M3.1-Flash` | api.minimax.cn | 8798 | authored compatibility catalog |
 | `qwen-flash` | `qwen3.8-flash` | dashscope.aliyuncs.com | 8799 | + patched official catalog + message-id prefix fix |
 | `hy-flash` | `hy4-flash` | tokenhub.tencentmaas.com | 8800 | authored compatibility catalog |
+| `magpie` | Selected at launch | Local Magpie (127.0.0.1:3425) | none | interactive only, native catalog, no shim |
 | `magnitude` | Selected at launch | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
@@ -647,11 +684,11 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `business-x` | `gpt-6.3-astra` | OpenAI (Business login) | none | xhigh effort, CLI, runner and app |
 | `business-max` | `gpt-6.3-astra` | OpenAI (Business login) | none | max effort, CLI, runner and app |
 
-All fourteen managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `kimi-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `minimax-flash`, `qwen`, `qwen-flash`, `hy`, `hy-flash`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `magnitude` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
+All fourteen managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `kimi-flash`, `mimo`, `mimo-fast`, `mimo-flash`, `minimax`, `minimax-flash`, `qwen`, `qwen-flash`, `hy`, `hy-flash`) explicitly enable `agent_message_fix`; unrelated, new, and environment-only routes default to off. `magpie`, `magnitude` and OpenAI subscription profiles do not use this shim. It adapts Codex 0.167.0 native inter-agent items to standard user messages, preserving content order and routing metadata as text; native rollouts remain unchanged. It assumes the observed `agent_message` `encrypted_content` slots hold plaintext, and cannot decrypt actual opaque ciphertext. Reasoning, tool arguments, and other native top-level item types are untouched. Unknown or invalid content within an actual `agent_message` fails with a sanitized HTTP 400 rather than forwarding a partial task. Deploy shim code/routes with `./scripts/sync-codex-agent.sh` only when authorized; the installed service needs the updated code/routes loaded.
 
 The compatibility flags `agent_message_fix`, `native_agent_request_flatten`, and `native_agent_response_restore` are route-level only and default to off: enable them explicitly in each route; file-level defaults do not apply. Existing legacy flags retain their historical inheritance. Kimi and Kimi Flash enable both namespace flags for their advertised `multi_agent_v1` / `collaboration` groups; MiMo Flash enables response restoration only. The request-local map restores only missing/null namespaces on advertised native function calls, preserving their arguments and IDs. Unrelated MCP/Code Mode groups and history remain intact. Active mapped Responses require identity response encoding and SSE or JSON; SSE is relayed incrementally with an 8 MiB per-event limit (also the nonstream JSON limit). Guardian requests explicitly bypass both stages. For both Kimi routes, request flattening and mapping use only top-level `tools` native descriptors. MiMo Flash's response-only map reads native descriptors from the current request's top-level `tools` and immediate `input[type=additional_tools].tools` containers, preserving the complete request bytes.
 
-Cloud credentials come from the private connection JSON and are added by the shim. `magnitude` needs none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and Business uses a separate login under `~/.codex-agent/business/` with private copies for the xhigh and max apps.
+Cloud credentials come from the private connection JSON and are added by the shim. `magpie` and `magnitude` need none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and Business uses a separate login under `~/.codex-agent/business/` with private copies for the xhigh and max apps.
 
 Set up or update the profiles:
 
@@ -671,7 +708,7 @@ The tracked templates write machine paths as `@HOME@`; the sync script substitut
 install (Codex accepts only absolute paths in these fields).
 
 Model cards carry only model deltas (model, `model_provider`, reasoning effort, context/compact windows,
-`web_search`, `model_catalog_json`). The fifteen third-party gateway definitions live in
+`web_search`, `model_catalog_json`). The sixteen third-party gateway definitions live in
 `codex-agent/model-providers.toml`; sync installs them as a marked block in the shared base config so resume can
 resolve a provider used earlier in the same conversation. `glm-flash`, `kimi-flash`, `mimo-fast`, `mimo-flash`, `qwen-flash`, `hy-flash`, and `minimax-flash` each have a distinct provider ID and shim port. Legacy sessions recorded with the shared `glm`, `mimo`, `qwen`, `hy`, or `minimax` IDs cannot identify which variant created them; those IDs retain the normal main provider routes.
 Keep retired provider IDs in the registry with their last usable routes; deleting an ID breaks resume for sessions that recorded it.
@@ -722,39 +759,6 @@ For the official MiMo outer-boundary case, also set `AGENT_SANDBOX_KERNEL_TESTS=
 `SRT_TEST_BIN=/absolute/path/to/srt` (installed 0.0.79). Missing prerequisites remain failures/unverified,
 with no weaker fallback. [Implementation evidence](docs/gateflow/official-provider-catalogs/implementation.md)
 records actual outcomes; vendor acceptance and desktop/future-runtime compatibility are separate checks.
-
-### Manual legacy reasoning-history recovery
-
-`repair-codex-reasoning-history.py` remains available for explicitly manual legacy payload recovery. Launchers never
-call it, and it cannot bypass Codex's provider mismatch boundary. For a read-only thread, use the native continuation
-flow described above. This utility deliberately edits saved reasoning history when `--apply` is requested.
-
-Legacy Responses histories could contain `reasoning_text` in a reasoning item's `content` array and fail OpenAI
-payload validation with `Invalid 'input[n].content': array too long` (see [historical upstream issue #36551](https://github.com/openai/codex/issues/36551)).
-If recovering such legacy payloads manually, close every Codex client using the session, locate its rollout under
-`~/.codex/sessions/`, and run:
-
-```bash
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl --apply
-# For legacy payload errors involving encrypted reasoning or a missing reasoning item ID:
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl --drop-reasoning-model k3 --drop-reasoning-model kimi-k3 --drop-reasoning-model mimo-v2.6-pro
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl --drop-reasoning-model k3 --drop-reasoning-model kimi-k3 --drop-reasoning-model mimo-v2.6-pro --apply
-```
-
-The first command only counts affected items. `--apply` changes only reasoning items whose nonempty `content` consists
-entirely of `reasoning_text`, setting that field to `null`; it saves a private timestamped backup beside the rollout
-before replacing the file. Third-party encrypted reasoning may still fail validation, or its item ID may not exist on
-OpenAI's endpoint. In that case, use `--drop-reasoning-model` for each source model: it removes only reasoning records
-from those models' turns, keeping messages and tool history. Their private reasoning and any reasoning summaries in those
-records are lost from the repaired rollout, but remain in the timestamped backup. The second run of each repair reports zero affected items.
-Flags match the exact logical model name recorded in `turn_context`, not the endpoint's upstream wire model or a profile alias.
-The examples cover legacy Kimi IDs `k3` and `kimi-k3`, and MiMo `mimo-v2.6-pro`; a zero-match model produces a warning.
-Both the repaired rollout and its backup have owner-only permissions (`0600` when the original is writable by its owner).
-Codex still decides whether the recovered thread can resume under the selected provider; stripping reasoning does not enable
-cross-provider input to the original thread. If the tool reports unsupported reasoning content or malformed JSONL, it leaves the rollout
-unchanged; inspect that line separately. To roll back, close the session again and copy the reported
-`rollout-*.jsonl.backup-<timestamp>` file over the rollout. Keep the backup until the manual recovery has been verified.
 
 ### Switching sandbox mode
 
@@ -1021,7 +1025,6 @@ scripts/
   sub-agent-preflight
   sync-codex-providers.py
   patch-codex-model-catalog.py
-  repair-codex-reasoning-history.py
   sync-codex-model-defaults.py
   sync-agent-tools.sh
   sync-codex-agent.sh
@@ -1031,7 +1034,7 @@ tests/
   test_install_endpoints.py
   test_codex_model_defaults.py
   test_provider_registry.py
-  test_repair_codex_reasoning_history.py
+  test_magpie.py
 ```
 
 ## Maintenance
@@ -1057,13 +1060,12 @@ codex-agent/profiles/<agent-id>/config.toml
 codex-agent/bin/
 codex-agent/shim-routes.json
 scripts/patch-codex-model-catalog.py
-scripts/repair-codex-reasoning-history.py
 scripts/sync-codex-model-defaults.py
 scripts/sync-codex-providers.py
 tests/test_codex_model_defaults.py
 tests/test_provider_registry.py
 tests/test_install_endpoints.py
-tests/test_repair_codex_reasoning_history.py
+tests/test_magpie.py
 ```
 
 Validate all skills:

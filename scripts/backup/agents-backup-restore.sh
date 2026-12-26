@@ -129,7 +129,6 @@ backup_environment() {
     ".tmux.conf"
     ".local/bin/sub-agent-preflight"
     ".local/bin/compose-codex-app-config.py"
-    ".local/bin/repair-codex-reasoning-history.py"
     ".local/bin/agent-sandbox"
     ".local/bin/agent-sandbox-launch.mjs"
     ".local/bin/install-agent-sandbox.sh"
@@ -419,7 +418,6 @@ restore_environment() {
     ".tmux.conf"
     ".local/bin/sub-agent-preflight"
     ".local/bin/compose-codex-app-config.py"
-    ".local/bin/repair-codex-reasoning-history.py"
     ".local/bin/agent-sandbox"
     ".local/bin/agent-sandbox-launch.mjs"
     ".local/bin/install-agent-sandbox.sh"
@@ -493,7 +491,14 @@ restore_environment() {
   done
 
   echo "Extracting Agent environment into $HOME"
-  tar -xpf "$ARCHIVE_PATH" -C "$HOME"
+  # Older backups include this tool. Only skip its home-relative path, even if
+  # GNU tar precedes macOS bsdtar on PATH.
+  local retired='.local/bin/repair-codex-reasoning-history.py'
+  local -a exclude_retired=(--exclude="^${retired}$")
+  if [[ "$(tar --version)" == *"GNU tar"* ]]; then
+    exclude_retired=(--anchored --exclude="$retired")
+  fi
+  tar "${exclude_retired[@]}" -xpf "$ARCHIVE_PATH" -C "$HOME"
 
   if [[ -L "$HOME/.codex" ]]; then
     archived_codex_link="$(readlink "$HOME/.codex")"
@@ -532,7 +537,7 @@ restore_environment() {
       chmod 644 "$HOME/$relative_path"
     fi
   done
-  for relative_path in sub-agent-preflight compose-codex-app-config.py repair-codex-reasoning-history.py agent-endpoint.py \
+  for relative_path in sub-agent-preflight compose-codex-app-config.py agent-endpoint.py \
     agent-sandbox agent-sandbox-launch.mjs install-agent-sandbox.sh; do
     if [[ -f "$HOME/.local/bin/$relative_path" ]]; then
       chmod 755 "$HOME/.local/bin/$relative_path"

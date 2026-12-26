@@ -564,6 +564,9 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
         business_bytes = business_config.read_bytes()
         self.assertEqual(auth.read_text(), 'synthetic account')
         self.assertIn('model_reasoning_effort="xhigh"', old_card.read_text())
+        self.assertEqual(tomllib.loads((self.home / 'magpie.config.toml').read_text()), {"model_provider": "magpie"})
+        self.assertNotIn("magpie", module.DEFAULT_PROFILES)
+        self.assertFalse((business / 'magpie.config.toml').exists())
         for profile, model, effort in GPT_PROFILES:
             path = self.home / f'{profile}.config.toml'
             self.assertEqual(tomllib.loads(path.read_text()), {"model": model, "model_reasoning_effort": effort})
@@ -653,9 +656,17 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
         done=self.run_sync(); self.assertNotEqual(done.returncode,0); self.assertIn('synthetic parser diagnostic',done.stderr); self.assert_restored()
 
     def test_unowned_registry_failure_untouched(self):
-        path=self.home/'config.toml'; raw=path.read_bytes()+b'\n[model_providers.kimi]\nname="user-owned"\n'
-        path.write_bytes(raw); self.snapshot[path]=(raw,0o640)
-        done=self.run_sync(); self.assertNotEqual(done.returncode,0); self.assert_restored()
+        path = self.home / 'config.toml'
+        original = path.read_bytes()
+        for provider in ("kimi", "magpie"):
+            with self.subTest(provider=provider):
+                raw = original + f'\n[model_providers.{provider}]\nname="user-owned"\n'.encode()
+                path.write_bytes(raw)
+                self.snapshot[path] = (raw, 0o640)
+                done = self.run_sync()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("outside managed block: " + provider, done.stderr)
+                self.assert_restored()
 
     def test_first_catalog_replace_failure_rollback(self):
         self.inject('mv',1,after=True); done=self.run_sync(); self.assertNotEqual(done.returncode,0); self.assert_restored()

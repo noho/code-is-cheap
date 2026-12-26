@@ -1645,6 +1645,9 @@ fi
             )
             command = ["bash", str(downloaded), "--no-service"]
             def assert_profiles_installed():
+                magpie = home / ".codex/magpie.config.toml"
+                self.assertEqual(tomllib.loads(magpie.read_text()), {"model_provider": "magpie"})
+                self.assertFalse((home / ".codex/model-catalogs/magpie.json").exists())
                 for profile, model, effort in GPT_PROFILES:
                     card = home / f".codex/{profile}.config.toml"
                     self.assertEqual(tomllib.loads(card.read_text()), {"model": model, "model_reasoning_effort": effort})
@@ -1652,6 +1655,7 @@ fi
                 catalog = subprocess.run([str(home / ".local/bin/codex-agent-run"), "--list-providers"],
                                          env=env, capture_output=True, text=True, check=True).stdout.splitlines()
                 self.assertNotIn("gpt-6-astra-xhigh", catalog)
+                self.assertNotIn("magpie", catalog)
                 for profile, _, _ in GPT_PROFILES:
                     self.assertEqual(catalog.count(profile), 1)
                     discovery = subprocess.run(["zsh", "-f", "-c",
@@ -1843,7 +1847,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                     (["--title"], ["-p", provider]),
                     (["resume", "--help"], ["resume", "-p", provider, "--help"]),
                     (["resume", session], ["resume", "-p", provider, session]),
-                    (["--resume", session, "continue"], ["resume", "-p", provider, session, "continue"])):
+                    (["resume", session, "continue"], ["resume", "-p", provider, session, "continue"])):
                 with self.subTest(provider=provider, tail=tail):
                     done = subprocess.run(["zsh", "-f", "-c", 'source "$1"; launcher="$2"; shift 2; "$launcher" "$@"',
                         "_", str(ROOT / "scripts/agent-tools.zsh"), f"{provider}_codex", *tail],
@@ -1856,7 +1860,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                         title = "CodexAgent-GPT-6-" + provider.removeprefix("gpt-6-").title()
                         self.assertEqual(capture.read_text().splitlines(), ["select-pane", "-T", title])
             if provider == "gpt-6-sol":
-                alias = subprocess.run(["zsh", "-f", "-c", 'source "$1"; gpt_codex --resume "$2" continue',
+                alias = subprocess.run(["zsh", "-f", "-c", 'source "$1"; gpt_codex resume "$2" continue',
                     "_", str(ROOT / "scripts/agent-tools.zsh"), session], env=self.env, capture_output=True, text=True)
                 self.assertEqual(alias.returncode, 0, alias.stderr)
                 native = json.loads(self.selection.read_text())
@@ -1888,9 +1892,10 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                         json.dumps({"type": "turn_context", "payload": {"model": "gpt-6.1-sol"}}) + "\n" +
                         json.dumps({"type": "response_item", "payload": {"type": "reasoning", "encrypted_content": "saved"}}) + "\n").encode()
             rollout.write_bytes(original)
-            for supplied, forwarded in ((["resume", "named session", "--last"], ["resume", "named session", "--last"]),
-                    (["--resume=named session", "continue\n继续"], ["resume", "named session", "continue\n继续"]),
-                    (["--resume"], ["resume"]), (["--resume="], ["resume", ""])):
+            for supplied in (["resume", "--last", "--all"], ["resume", "named session", "continue\n继续"],
+                             ["resume"], ["resume", ""], ["resume", "--help"],
+                             ["resume", "id", "--model", "other", "--", "prompt 🌱", ""],
+                             ["exec", "resume", "id", "--", "prompt"]):
                 with self.subTest(provider=provider, supplied=supplied):
                     done = subprocess.run(["zsh", "-f", "-c", 'source "$1"; '
                         '_codex_agent_require_shim() { return 0; }; launcher="$2"; shift 2; "$launcher" "$@"',
@@ -1898,7 +1903,7 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                         env=self.env, capture_output=True, text=True)
                     self.assertEqual(done.returncode, 0, done.stderr)
                     native = json.loads(self.selection.read_text())
-                    expected = ["resume", "-p", provider, *forwarded[1:]]
+                    expected = [supplied[0], "-p", provider, *supplied[1:]]
                     self.assertEqual(native["argv"], expected)
                     self.assertEqual(native["home"], str(home))
                     self.assertEqual(native["sqlite"], str(home))
@@ -1907,6 +1912,21 @@ sys.exit(int(os.environ.get('NATIVE_EXIT','0')))
                         self.assertEqual(native["card"]["model_reasoning_effort"], effort)
                     self.assertEqual(rollout.read_bytes(), original)
                     self.assertEqual(list(folder.iterdir()), [rollout])
+
+    def test_native_resume_forwards_diagnostics_and_exit_status(self):
+        self.stage_subscription_profiles()
+        (self.bins / "codex").write_text(
+            '#!/bin/sh\nprintf "%s\\n" "$@"\necho "native diagnostic" >&2\nexit 23\n')
+        for args in (["resume", "missing"], ["--resume", "id"], ["--resume=id"],
+                     ["--", "--resume=literal", ""]):
+            done = subprocess.run(["zsh", "-f", "-c", 'source "$1"; shift; gpt_codex "$@"',
+                                   "_", str(ROOT / "scripts/agent-tools.zsh"), *args],
+                                  env=self.env, capture_output=True, text=True)
+            profile = ["-p", "gpt-6-sol"]
+            expected = ["resume", *profile, *args[1:]] if args[0] == "resume" else [*profile, *args]
+            self.assertEqual(done.stdout.splitlines(), expected)
+            self.assertEqual(done.stderr, "native diagnostic\n")
+            self.assertEqual(done.returncode, 23)
 
     def test_business_never_falls_back_to_personal_home(self):
         self.stage_subscription_profiles()

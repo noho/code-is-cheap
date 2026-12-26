@@ -17,11 +17,32 @@ install -m 755 "$repo_root/scripts/agent-sandbox" "$agent_run_bin_dir/agent-sand
 install -m 755 "$repo_root/scripts/agent-sandbox-launch.mjs" "$agent_run_bin_dir/agent-sandbox-launch.mjs"
 install -m 755 "$repo_root/scripts/install-agent-sandbox.sh" "$agent_run_bin_dir/install-agent-sandbox.sh"
 install -m 755 "$repo_root/scripts/compose-codex-app-config.py" "$agent_run_bin_dir/compose-codex-app-config.py"
-install -m 755 "$repo_root/scripts/repair-codex-reasoning-history.py" "$agent_run_bin_dir/repair-codex-reasoning-history.py"
 install -m 644 "$repo_root/scripts/magnitude_discovery.py" "$agent_run_bin_dir/magnitude_discovery.py"
 install -m 755 "$repo_root/scripts/agent-endpoint.py" "$agent_run_bin_dir/agent-endpoint.py"
 install -m 600 "$repo_root/config/endpoints.example.json" "$agent_run_bin_dir/agent-endpoints.defaults.json.tmp.$$"
 mv "$agent_run_bin_dir/agent-endpoints.defaults.json.tmp.$$" "$agent_run_bin_dir/agent-endpoints.defaults.json"
+
+# Retire only the unmodified standalone copy installed from 0499147.
+legacy="$agent_run_bin_dir/repair-codex-reasoning-history.py"
+if [[ ! -L "$legacy" && -f "$legacy" ]]; then
+  python3 -I - "$legacy" <<'PY'
+import hashlib, os, stat, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+expected = "706b6c9da1574feb6aa843e83ccfca790af82f0df97c9f54df623f1ec1af73e5"
+try:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        info = os.fstat(source.fileno())
+        if (stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == 8946
+                and hashlib.sha256(source.read(8947)).hexdigest() == expected):
+            current = path.lstat()
+            if os.path.samestat(info, current) and current.st_ctime_ns == info.st_ctime_ns:
+                path.unlink()
+except OSError:
+    print("Could not verify or retire the previous history tool. Leaving it in place.", file=sys.stderr)
+PY
+fi
 
 echo "Synced agent tools to $agent_tools_target"
 echo "Synced agent runners to $agent_run_bin_dir"

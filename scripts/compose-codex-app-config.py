@@ -75,12 +75,28 @@ def apply_scalars(header: str, overrides: dict[str, str]) -> str:
 
 
 def compose_text(shared_text: str, base_text: str, card_text: str, card_name: str,
-                 magnitude_options: str | None = None) -> str:
-    card_header, card_sections = split_sections(card_text)
+                 magnitude_options: str | None = None, magpie_model: str | None = None,
+                 *, bootstrap: bool = False) -> str:
     base_header, base_sections = split_sections(base_text)
     _, shared_sections = split_sections(shared_text)
 
-    overrides = scalar_overrides(card_header)
+    if magpie_model is not None:
+        card = tomllib.loads(card_text)
+        if (not magpie_model or card.get("model_provider") != "magpie"
+                or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)):
+            raise ValueError("expected the Magpie card and a selected model")
+        # The CLI's saved model, effort and UI preferences belong to its own home.
+        card_sections = {}
+        overrides = {"model_provider": '"magpie"', "model": json.dumps(magpie_model, ensure_ascii=False)}
+        # These inherited scalar overrides shadow the provider's live catalog.
+        stale = {"model_catalog_json", "model_catalog_url", "model_context_window", "model_auto_compact_token_limit"}
+        if bootstrap:
+            stale.add("model_reasoning_effort")
+        base_header = "\n".join(line for line in base_header.splitlines()
+                                if not ((m := KEY_RE.match(line.strip())) and m[1] in stale))
+    else:
+        card_header, card_sections = split_sections(card_text)
+        overrides = scalar_overrides(card_header)
     if magnitude_options:
         options = tomllib.loads(magnitude_options)
         allowed = {"model", "model_context_window", "model_auto_compact_token_limit",
@@ -197,12 +213,14 @@ def main() -> int:
     ap.add_argument("--base", help="shared-home base config.toml")
     ap.add_argument("--card", help="model card to overlay")
     ap.add_argument("--out", help="destination config.toml (composed app home)")
-    ap.add_argument("--magnitude-options", help="launcher-selected Magnitude TOML settings")
+    selection = ap.add_mutually_exclusive_group()
+    selection.add_argument("--magnitude-options", help="launcher-selected Magnitude TOML settings")
+    selection.add_argument("--magpie-model", help="initial model for the shared Magpie App home")
     ap.add_argument("--business-tier", choices=("business-x", "business-max"),
                     help="compose from the Business account and seed a private app login")
     args = ap.parse_args()
     if args.business_tier:
-        if any((args.base, args.card, args.out, args.magnitude_options)):
+        if any((args.base, args.card, args.out, args.magnitude_options, args.magpie_model)):
             ap.error("--business-tier uses fixed Business paths and its own model card")
         try:
             print(compose_business(args.business_tier))
@@ -217,14 +235,16 @@ def main() -> int:
     if not shared_path.is_file():
         ap.error(f"shared base config missing: {shared_path}; run sync-codex-agent.sh")
     shared_text = shared_path.read_text()
-    base_text = out_path.read_text() if out_path.exists() else shared_text
+    bootstrap = not out_path.exists()
+    base_text = shared_text if bootstrap else out_path.read_text()
     card_text = Path(args.card).read_text()
 
     try:
-        text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options)
+        text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options, args.magpie_model,
+                            bootstrap=bootstrap)
     except ValueError as exc:
         ap.error(str(exc))
-    if args.magnitude_options:
+    if args.magnitude_options or args.magpie_model:
         tomllib.loads(text)
         with tempfile.NamedTemporaryFile(mode="w", dir=out_path.parent, delete=False) as f:
             tmp = Path(f.name)

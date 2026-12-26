@@ -8,10 +8,22 @@ import os
 import re
 import shutil
 import stat
+import subprocess
+import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 
 FIELDS = {"base_url", "upstream_model", "api_key"}
+MAGPIE = "http://127.0.0.1:3425"
+MAGPIE_PROVIDER = {
+    "name": "Magpie",
+    "base_url": MAGPIE + "/v1",
+    "model_catalog_url": MAGPIE + "/v1/codex/models",
+    "wire_api": "responses",
+    "requires_openai_auth": False,
+    "supports_websockets": False,
+    "http_headers": {"x-openai-actor-authorization": "magpie"},
+}
 
 
 def user_path():
@@ -276,13 +288,116 @@ def magnitude_settings(value, runtime):
         raise NativeExecError(str(error)) from None
 
 
-def launch_claude(provider, args, compact_window, max_context, api_timeout, full_access=False):
-    if full_access:
-        for arg in args:
-            if arg == "--":
-                break
-            if arg == "--restricted" or arg.split("=", 1)[0] in {"--settings", "--permission-mode"}:
-                raise FullAccessConflict("--full-access conflicts with custom settings/permission mode/restricted mode")
+def magpie_model(runtime, explicit="", *, native=False):
+    """Preflight the local gateway. Codex fetches its own full catalog."""
+    claude = runtime == "claude"
+    url = MAGPIE + "/v1/models" if claude else MAGPIE_PROVIDER["model_catalog_url"]
+    headers = (b"Authorization: Bearer magpie-claude\nanthropic-version: 2023-06-01\n"
+               if claude else b"x-openai-actor-authorization: magpie\n")
+    try:
+        result = subprocess.run(
+            ["curl", "-q", "--noproxy", "*", "--max-time", "4", "--max-filesize", "33554432",
+             "--header", "@-", "--write-out", "%{http_code}", "--", url],
+            env={"PATH": os.environ.get("PATH", os.defpath)}, input=headers,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5, check=True)
+        if result.stdout[-3:] != b"200":
+            raise ValueError
+        doc = read_json(result.stdout[:-3])
+        rows = doc["data" if claude else "models"]
+        if not isinstance(rows, list) or not rows:
+            raise ValueError
+        supported = {}
+        visible = {}
+        for row in rows:
+            if not isinstance(row, dict) or any(not key.isprintable() for key in row):
+                raise ValueError
+            name = row["id" if claude else "slug"]
+            if (not isinstance(name, str) or not 0 < len(name) <= 512 or not name.isprintable()
+                    or name.startswith("-") or name.strip() != name or name in supported):
+                raise ValueError
+            supported[name] = row.get("supported_in_api", True) is True
+            if "priority" in row and type(row["priority"]) is not int:
+                raise ValueError
+            if supported[name] and row.get("visibility", "list" if claude else None) == "list":
+                visible[name] = row.get("priority", float("inf"))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        raise NativeExecError(f"Cannot read the Magpie model list at {url}. Check that Magpie is running.") from None
+    if native:
+        # Explicit native model flags win even if MAGPIE_MODEL is stale.
+        return None
+    model = explicit or os.environ.get("MAGPIE_MODEL")
+    if model:
+        if model not in supported:
+            raise NativeExecError("Unknown Magpie model. Check --model or MAGPIE_MODEL against the gateway list.")
+        if not supported[model]:
+            raise NativeExecError("Unsupported Magpie model. Check --model or MAGPIE_MODEL against the gateway list.")
+        return model
+    # Stable minimum retains gateway order for ties and Claude's ordered list.
+    if not visible:
+        raise NativeExecError("No visible Magpie model. Specify --model or MAGPIE_MODEL.")
+    return min(visible, key=visible.get)
+
+
+def magpie_codex(mode, explicit):
+    try:
+        home = Path(os.environ["CODEX_HOME"])
+        base = tomllib.loads((home / "config.toml").read_text())
+        card = tomllib.loads((home / "magpie.config.toml").read_text())
+        route = base["model_providers"]["magpie"]
+        # Codex writes model, effort and TUI preferences back to the active card.
+        if (card.get("model_provider") != "magpie"
+                or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)
+                or route != MAGPIE_PROVIDER
+                # TOML integers such as 0 compare equal to False in Python.
+                or route["supports_websockets"] is not False
+                or route["requires_openai_auth"] is not False):
+            raise ValueError
+    except (OSError, KeyError, TypeError, ValueError):
+        raise NativeExecError("Missing or stale Magpie profile. Run ./scripts/sync-codex-agent.sh.") from None
+    if mode != "app" and "model_catalog_json" in base:
+        raise NativeExecError("Move shared model_catalog_json to its owning profile to use Magpie's native catalog.")
+    model = magpie_model("codex", explicit, native=mode == "native")
+    if model:
+        print(model)
+
+
+def magpie_claude_settings(args):
+    explicit = ""
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg.split("=", 1)[0] == "--settings":
+            raise NativeExecError("magpie_claude manages --settings for local credential isolation")
+        if arg == "--model" and index + 1 < len(args):
+            explicit = args[index + 1]
+        elif arg.startswith("--model="):
+            explicit = arg.split("=", 1)[1]
+    # Only bypass lists belong in --settings. Proxy URLs can contain credentials.
+    bypass = {}
+    for name in ("NO_PROXY", "no_proxy"):
+        targets = os.environ.get(name) or os.environ.get(name.swapcase(), "")
+        if targets != "*" and "127.0.0.1" not in targets.split(","):
+            targets = f"{targets},127.0.0.1" if targets else "127.0.0.1"
+        bypass[name] = targets
+    # Leave /model, effort and model-specific limits to the client and gateway.
+    return {
+        **bypass,
+        "ANTHROPIC_BASE_URL": MAGPIE,
+        "ANTHROPIC_MODEL": magpie_model("claude", explicit),
+        # Claude can load these from settings.json after environment scrubbing.
+        "ANTHROPIC_AUTH_TOKEN": "magpie-claude",
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_CUSTOM_HEADERS": "",
+        "CLAUDE_CODE_USE_BEDROCK": "0",
+        "CLAUDE_CODE_USE_VERTEX": "0",
+        "CLAUDE_CODE_USE_FOUNDRY": "0",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "CLAUDE_CODE_DISABLE_QUOTA_CHECK": "1",
+        "DISABLE_NON_ESSENTIAL_MODEL_CALLS": "1",
+    }
+
+
+def claude_connection_settings(provider, compact_window, max_context, api_timeout):
     snapshot = load_endpoints()
     value = connection(provider, "claude", snapshot, require_key=True)
     selected = magnitude_settings(value, "claude") if provider == "magnitude" else None
@@ -327,6 +442,16 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
             # adaptive thinking even on models without reasoning support.
             settings["CLAUDE_CODE_EFFORT_LEVEL"] = "auto"
             settings["MAX_THINKING_TOKENS"] = "0"
+    return settings, value["api_key"]
+
+
+def launch_claude(provider, args, compact_window, max_context, api_timeout, full_access=False):
+    if full_access:
+        for arg in args:
+            if arg == "--":
+                break
+            if arg == "--restricted" or arg.split("=", 1)[0] in {"--settings", "--permission-mode"}:
+                raise FullAccessConflict("--full-access conflicts with custom settings/permission mode/restricted mode")
     # The installed helper is also directly callable: enforce the same
     # credential boundary as the shell launcher before adding selected auth.
     credential_parts = (
@@ -345,13 +470,24 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
             "ANTHROPIC_CUSTOM_HEADERS", "SSH_AUTH_SOCK", "CLAUDE_CODE_AUTO_MODE_MODEL"
         }
     }
-    if selected:
-        for name in settings:
-            env.pop(name, None)
-        # Magnitude 0.3.48 rejects Anthropic tool_reference blocks.
-        env.setdefault("ENABLE_TOOL_SEARCH", "false")
-    env["ANTHROPIC_AUTH_TOKEN"] = value["api_key"]
+    if provider == "magpie":
+        settings = magpie_claude_settings(args)
+        env = {name: val for name, val in env.items()
+               if not name.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SUBAGENT_MODEL"))
+               and name != "CLAUDE_CODE_EFFORT_LEVEL"}
+        env.update(settings)
+    else:
+        settings, token = claude_connection_settings(provider, compact_window, max_context, api_timeout)
+        if provider == "magnitude":
+            for name in settings:
+                env.pop(name, None)
+            # Magnitude 0.3.48 rejects Anthropic tool_reference blocks.
+            env.setdefault("ENABLE_TOOL_SEARCH", "false")
+        env["ANTHROPIC_AUTH_TOKEN"] = token
     document = {"env": settings}
+    if provider == "magpie":
+        # A saved helper can add x-api-key even with the local Bearer token.
+        document["apiKeyHelper"] = ""
     if full_access:
         document.update(sandbox={"enabled": False}, skipDangerousModePermissionPrompt=True)
         args = ["--permission-mode", "bypassPermissions", *args]
@@ -371,6 +507,8 @@ def main(error_fd=None):
         parser.add_argument("--" + flag, action="store_true")
     parser.add_argument("--launch-claude")
     parser.add_argument("--magnitude-codex-options", action="store_true")
+    parser.add_argument("--magpie-codex", choices=("app", "new", "native"))
+    parser.add_argument("--magpie-model", default="")
     parser.add_argument("--full-access", action="store_true")
     parser.add_argument("--compact-window", default="786432")
     parser.add_argument("--max-context", default="")
@@ -396,8 +534,10 @@ def main(error_fd=None):
             exec_native(command, os.environ)
         elif args.initialize:
             initialize()
-        elif args.check and (args.magnitude_codex_options or args.launch_claude):
+        elif args.check and (args.magnitude_codex_options or args.magpie_codex or args.launch_claude):
             parser.error("--check cannot be combined with launch options")
+        elif args.magpie_codex:
+            magpie_codex(args.magpie_codex, args.magpie_model)
         elif args.magnitude_codex_options:
             value = connection("magnitude", "codex")
             options = magnitude_settings(value, "codex")

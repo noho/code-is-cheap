@@ -146,7 +146,7 @@ bash install-code-is-cheap.sh
 - `override`：可选的覆盖连接，沿用 provider/runtime 层级。覆盖必须**同时填写这三个字段**，避免新云商沿用旧云商的 key。其他 runtime/provider 保持默认连接；删除该 runtime 的 override 即可恢复。
 - 缺少文件或某个 runtime 连接时使用程序默认资源。云端启动仍需要有效连接中的非空 key，不能从备份节点或继承的环境变量补充。空字符串不表示继承。
 
-**已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）。对于 Kimi，请将 `default.kimi.codex.upstream_model` 从 `kimi-k3` 更新为 `k3.1-pro`，将 `default.kimi.claude.upstream_model` 从 `kimi-k3[1m]` 更新为 `k3.1-pro[1m]`。删除 `default.kimi` 也可恢复工厂默认模型，同时会恢复默认 URL 和空 key。如果旧版 Kimi 会话记录的逻辑模型是 `k3`，直接运行 `codex resume <session-id>` 恢复会话后仍会使用 `k3`，因为 shim 已不再改写 `k3`，而网关仍接受该模型名。要切换到 `k3.1-pro`，请运行 `kimi_codex resume <session-id>` 恢复会话，或新建 Kimi 会话。
+**已有安装升级说明：** sync 永远不会修改用户私有的 `~/.config/agent-tools/endpoints.json`，其中的 `default` 条目会覆盖工厂默认值。请手动将 `default.glm.{codex,claude}.upstream_model` 从 `glm-5.3` 更新为 `glm-5.4`（或删除 `default.glm` 以继承工厂默认值），将 `default.qwen.codex.upstream_model` 更新为 `qwen4-max`、`default.qwen.claude.upstream_model` 更新为 `qwen4-max[1m]`（或删除 `default.qwen`）。对于 Kimi，请将 `default.kimi.codex.upstream_model` 从 `kimi-k3` 更新为 `k3.1-pro`，将 `default.kimi.claude.upstream_model` 从 `kimi-k3[1m]` 更新为 `k3.1-pro[1m]`。删除 `default.kimi` 也可恢复工厂默认模型，同时会恢复默认 URL 和空 key。
 
 直接启动 Flash provider 需要非空 `api_key`。若只用于 Codex 自动审批或 Claude 自动模式分类，Flash 工厂默认条目即使 key 为空也能提供模型。每个云端 `override` 仍须填写非空 key，包括 Flash 的覆盖项。
 
@@ -278,12 +278,12 @@ preflight 可加 `--deny-list /absolute/denied.json` 生成完整封装命令；
 
 受版本控制的真源是 `scripts/agent-tools.zsh`、`scripts/claude-agent-run`、`scripts/codex-agent-run` 和 `scripts/agy-agent-run`，安装副本位于
 `~/.config/zsh` 和 `~/.local/bin`。应修改仓库真源并重新同步，不要直接编辑安装副本。
-`sync-agent-tools.sh` 还会把 URL helper、Magnitude 模型发现模块 `magnitude_discovery.py`、默认 URL 资源和手动旧版恢复工具 `repair-codex-reasoning-history.py` 安装到 `~/.local/bin`。
+`sync-agent-tools.sh` 还会把 URL helper、Magnitude 模型发现模块 `magnitude_discovery.py` 和默认 URL 资源安装到 `~/.local/bin`。
 
 前置要求：
 
 - `zsh`、`claude`、`codex`、`jq` 和 `curl` 已在 `PATH` 中（`agy` 为可选依赖，仅在调用 `*_agy` 启动函数或 `agy-agent-run` 时需要，并复用本机已登录的 Antigravity CLI 账号）。
-- URL 读取、连接 helper/runner 和独立的手动旧版恢复工具需要 `python3` 3.11 或更新版本；`agent-endpoint.py` 应与其它 runner 一起在 `PATH` 中。
+- URL 读取和连接 helper/runner 需要 `python3` 3.11 或更新版本；`agent-endpoint.py` 应与其它 runner 一起在 `PATH` 中。
 - `~/.local/bin` 已在 `PATH` 中，可以直接调用子 Agent runner。
 - 私有连接 JSON 中选定云端 runtime 的 `api_key` 已填入非空值。
 - 每个 Codex profile 的模型卡已部署为可读的 `~/.codex/<agent-id>.config.toml`（Business 三档位于 `~/.codex-agent/business/<agent-id>.config.toml`）。
@@ -313,8 +313,8 @@ source ~/.zshrc
 
 | Runtime | 启动器前缀 | 命令 |
 | --- | --- | --- |
-| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`kimi-flash`、`glm`、`glm-flash`、`magnitude`、`hy`、`hy-flash`、`minimax`、`minimax-flash` | `<prefix>_claude [args...]` |
-| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`kimi-flash`、`glm`、`glm-flash`、`hy`、`hy-flash`、`minimax`、`minimax-flash`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business`、`business-x`、`business-max` | `<prefix>_codex [args...]` |
+| Claude Code | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`kimi-flash`、`glm`、`glm-flash`、`magpie`、`magnitude`、`hy`、`hy-flash`、`minimax`、`minimax-flash` | `<prefix>_claude [args...]` |
+| Codex CLI | `ds-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`qwen`、`qwen-flash`、`kimi`、`kimi-flash`、`glm`、`glm-flash`、`hy`、`hy-flash`、`minimax`、`minimax-flash`、`magpie`、`magnitude`、`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`、`business`、`business-x`、`business-max` | `<prefix>_codex [args...]` |
 | Codex app | 所有 Codex CLI 前缀 | `<prefix>_codex_app [workspace]` 或 `<prefix>_codex app [workspace]` |
 | Antigravity (`agy`) | `neon`、`neon-x`、`carbon`、`hydrogen`、`hydrogen-x` | `<prefix>_agy [args...]` |
 
@@ -342,9 +342,6 @@ Antigravity (`agy`) 启动函数和 `agy-agent-run` 复用本机 `agy` CLI 登�
 app 启动命令会使用所选 profile 和可选 workspace 打开一个新的 Codex app 实例。桌面 app 只读 `$CODEX_HOME/config.toml`
 全文（没有 `-p` 叠加），所以共享账号的每个 app 实例在自己的 user-data 目录里拿一份**合成 home**（共享 base ＋ 所选模型卡，
 `compose-codex-app-config.py` 每次启动幂等合成）——启动即所选模型；各 app home 的会话记录彼此隔离。
-CLI 会话若要选择另一模型，请在共享 home 中显式指定目标 profile（
-`gpt-6-sol_codex resume <session-id>` 或 `codex resume -p gpt-6-sol <session-id>`）。兼容性由 Codex 判断：
-同 provider 换模型可能出现警告；不同 provider 可能使原会话只读，并提供在新对话中继续的入口（见下文）。
 
 ```bash
 mimo_claude --title
@@ -387,6 +384,50 @@ sub-agent-preflight --runtime codex --provider gpt-6-sol --cwd /path/to/workspac
 `--task` / `--task-file` / `--prompt-file` 必须且只能给一种非空白任务，不要求固定小节。成功输出 `key=value` 和
 已 quoting 的命令，失败不输出命令。`--label` 可选；仅需要文件读取证明时加 `--canary`，默认不创建 proof 文件或参数。
 token 不打印，也不写入 prompt。
+
+### Magpie 交互启动
+
+先自行启动本机 Magpie，地址为 `http://127.0.0.1:3425`。Codex 需支持 provider 的
+`model_catalog_url`（0.180.0 或兼容版本）。已有安装请在仓库依次运行
+`./scripts/sync-agent-tools.sh`、`./scripts/sync-codex-agent.sh`，再执行 `source ~/.zshrc`。
+首次安装已包含两项同步。Magpie 无需配置供应商密钥、shim 或 App 登录。
+仅提供交互启动命令，runner 的 provider 列表和技能保持不变。
+
+```zsh
+magpie_claude
+magpie_claude --model 'provider/model'
+magpie_codex
+magpie_codex -m 'provider/model'
+magpie_codex resume "$SESSION_ID"
+magpie_codex resume "$SESSION_ID" -m 'provider/another/model'
+magpie_codex_app --model 'provider/model' "$PWD"
+```
+
+将 `SESSION_ID` 设为已保存的会话 ID。显式传入 `-m` 或 `--model` 的值（包括别名）由 Codex CLI 原生校验。
+设置 `MAGPIE_MODEL` 或为 Claude、App 显式指定模型时，请使用网关返回的完整模型 ID，保留所有斜杠。
+可指定 API 支持的隐藏模型。
+新建和恢复会话均优先使用显式指定的模型，其次使用 `MAGPIE_MODEL`，否则按网关优先级选择可见模型，同级按返回顺序。
+Codex 恢复会话时若未指定模型，会使用上述启动器默认值。若需使用特定模型，请传入 `-m`。
+Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.codex/magpie.config.toml`。
+启动器保留该文件，按需用 `--model` 传入默认模型。App 首次启动时不继承 CLI 的默认推理强度。
+再次启动时更新 provider 和启动模型，保留 App 自己保存的推理强度和其他偏好，并清除过时的模型目录覆盖设置。
+
+Claude 使用网关根地址和自己的 `/v1/models` 列表。`magpie_claude` 保留 `--settings` 参数，
+仅在本次启动中禁用用户或项目设置中的 `apiKeyHelper`，并用本地配置和公开标记 `magpie-claude`
+覆盖已保存的凭据、自定义请求头和云服务开关，不改写设置文件。
+三个 Magpie 启动器都只在本次启动中将 `127.0.0.1` 加入 `NO_PROXY` 和 `no_proxy`，保留已有的代理例外和代理设置。
+Codex 通过 `/v1` 调用 Responses，原生加载 `/v1/codex/models`，可用 `/model` 切换模型。
+所有模型共用 `magpie` provider。
+CLI 共用 `~/.codex`。所有 Magpie App 模型共用 `~/.codex-agent/app-data/magpie/home`，
+与 CLI 和 Business 各自独立。
+
+网关不可用时请手动启动并重试。静态 `model_catalog_json` 应放在对应的 profile 中，
+共享配置中的静态目录会阻止 Magpie CLI 启动。Codex CLI 和 App 启动器在获取模型列表前会核对 Magpie provider 是否与受管注册表一致。
+同步不会覆盖受管块外已有的 `model_providers.magpie`。
+
+升级时，`sync-agent-tools.sh` 仅在旧版历史修复工具为独立普通文件且 SHA-256 校验值与仓库旧版完全一致时删除它。
+已修改的文件、软链接、硬链接、会话记录和已有备份均保留。
+恢复旧备份时会跳过已停用的 `~/.local/bin/repair-codex-reasoning-history.py`，保留目标机器上的已有文件。
 
 ### Magnitude 设置
 
@@ -523,25 +564,15 @@ runner 的 `AGENT_RUN_ERROR_FD` 指向仅报告 exec 前错误的内部 pipe；e
 
 除 Business 三档外，受管 profile 共享一个 Codex home（`~/.codex`，Codex 默认 home，**必须是真目录**——桌面 app 沙箱拒绝路径中的 symlink 成分）：base `config.toml` 承载政策与
 机器本地运行时状态，每个 profile 是一张模型卡 `~/.codex/<agent-id>.config.toml`，launcher 用
-`codex -p <agent-id>` 叠加加载——启动选卡即选择模型，会话池共享。通过目标模型请求 Codex 恢复会话时，用对应的
-launcher（如 `gpt-6-sol_codex resume <session-id>`），或显式传入 profile（如
-`codex resume -p gpt-6-sol <session-id>`）。单独执行 `codex resume <session-id>` 可能恢复会话上次选中的模型，
-不能保证使用 base config 的默认模型。十五个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、`kimi-flash`、
-`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`、`magnitude`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
+`codex -p <agent-id>` 叠加加载，共享会话池。用原生 `resume` 恢复会话，例如
+`gpt-6-sol_codex resume <session-id>` 或 `codex resume -p gpt-6-sol <session-id>`。
+十六个第三方 profile（`ds-flash`、`glm`、`glm-flash`、`kimi`、`kimi-flash`、
+`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`、`magnitude`、`magpie`）与七个订阅制 OpenAI profile（`gpt-6-astra`、`gpt-6-astra-x`、`gpt-6-astra-max`、`gpt-6-sol`、`gpt-6-sol-x`、`gpt-6-sol-max`、`gpt-6-luna`）已在仓库
 `codex-agent/profiles/` 下维护；Business 三档的 CLI 和 runner 共用独立的 CODEX_HOME（`~/.codex-agent/business`，另一账号）。
 共享 base 配置仍归本机管理，只有带标记的 provider 注册块由本仓库管理。
 
-launcher 把原生 `resume` 及其参数交给 Codex，包括会话名称、选择器选项、`--help`、`--last` 和 prompt。
-开头的 `--resume` 与 `--resume=<session-id>` 仅分别规范化为 `resume` 与 `resume <session-id>`，
-其余参数的顺序和边界保持不变。不带 ID 的 `--resume` 打开原生选择器；`--resume=` 把空会话参数交给 Codex 解释。
-launcher 恢复会话时不会检查或修复 rollout。`gpt_codex` 通过 `gpt-6-sol_codex` 提供相同的参数转发。
-
-provider 兼容性和后续续接由 Codex 负责。官方[启动/恢复文档](https://learn.chatgpt.com/docs/app-server#start-or-resume-a-thread)
-说明 provider 不匹配时会拒绝向原线程输入；同 provider 切换模型则有单独的警告。
-用户在当前 TUI 中观察到：provider 不匹配会让原会话变为只读，并提供按 `c` 在新对话中继续的入口；
-新对话收到读取已保存对话记录并继续工作的 prompt。请按已安装 Codex 版本提供的操作继续，界面文字和快捷键可能变化。
-这不保证转移全部内部状态或工具执行，观察到的 TUI 流程也不一定等同于 app-server 的 `thread/fork`。
-launcher 将流程交给 Codex，不改写会话元数据，也不自动选择续接操作。
+启动器将原生 `resume` 参数交给 Codex，包括会话名称、选择器选项、`--help`、`--last` 和 prompt。
+会话历史与 provider 兼容性由 Codex 处理。
 
 `gpt-6-astra` 留给重要、低频的任务；`gpt-6-sol` 用于日常消耗量大的任务，`gpt-6-luna` 负责低成本的批量任务。
 Astra 和 Sol 均提供三档 provider：默认名称使用 high，`-x` 使用 xhigh，`-max` 使用 max。
@@ -589,6 +620,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `minimax-flash` | `MiniMax-M3.1-Flash` | api.minimax.cn | 8798 | 仓库编写的兼容目录 |
 | `qwen-flash` | `qwen3.8-flash` | dashscope.aliyuncs.com | 8799 | + 官方目录补丁 + message-id 前缀修正 |
 | `hy-flash` | `hy4-flash` | tokenhub.tencentmaas.com | 8800 | 仓库编写的兼容目录 |
+| `magpie` | 启动时选择 | 本机 Magpie（127.0.0.1:3425） | 无 | 仅交互启动，原生模型目录，不走 shim |
 | `magnitude` | 启动时动态选择 | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
@@ -601,11 +633,11 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `business-x` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | xhigh 推理，CLI、runner 和 App |
 | `business-max` | `gpt-6.3-astra` | OpenAI（Business 登录） | 无 | max 推理，CLI、runner 和 App |
 
-十四条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`kimi-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`magnitude` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
+十四条 managed cloud 路由（`ds-flash`、`glm`、`glm-flash`、`kimi`、`kimi-flash`、`mimo`、`mimo-fast`、`mimo-flash`、`minimax`、`minimax-flash`、`qwen`、`qwen-flash`、`hy`、`hy-flash`）均显式启用 `agent_message_fix`；其他、新增及环境变量单路由默认关闭。`magpie`、`magnitude` 和 OpenAI 订阅 profiles 不走此 shim。该适配将 Codex 0.167.0 原生 Agent 间消息适配为标准 user 消息，保留内容顺序，以文本携带来源、接收者与元数据；原生 rollout 不变。适配假设实测 `agent_message` 的 `encrypted_content` 槽内是明文，无法解密真正的不透明密文；reasoning、工具参数和其他原生顶层 item 类型保持原样。实际 `agent_message` 中的未知或非法内容返回不含正文的 HTTP 400，避免转发残缺任务。仅在获授权后通过 `./scripts/sync-codex-agent.sh` 部署代码与路由，安装服务需要加载更新后的代码和路由。
 
 兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 和 Kimi Flash 均启用两个 namespace 开关，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。两条 Kimi 路由的请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
 
-云端凭据来自私有连接 JSON，由 shim 添加；`magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，Business 使用 `~/.codex-agent/business/` 下的独立登录，xhigh 和 max 的 App 各自维护登录副本。
+云端凭据来自私有连接 JSON，由 shim 添加；`magpie` 和 `magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，Business 使用 `~/.codex-agent/business/` 下的独立登录，xhigh 和 max 的 App 各自维护登录副本。
 
 安装或更新：
 
@@ -624,7 +656,7 @@ launchd plist，并重新加载已有服务。`restart` 只重启现有 plist，
 仓库模板中的本机路径写作 `@HOME@`，由同步脚本在安装时替换为实际 home（Codex 只接受绝对路径）。
 
 模型卡只承载模型差量（model、`model_provider`、reasoning effort、上下文/compact 窗口、`web_search`、
-`model_catalog_json`）。十五个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
+`model_catalog_json`）。十六个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
 写入共享 base，使恢复会话时可以解析历史 provider。`glm-flash`、`kimi-flash`、`mimo-fast`、`mimo-flash`、`qwen-flash`、`hy-flash` 和 `minimax-flash` 各有独立 provider ID 与 shim 端口。旧会话使用的共用 `glm`、`mimo`、`qwen`、`hy` 或 `minimax` ID 无法识别其创建时的具体变体；这些 ID 保留普通主 provider 路由。退役的 provider ID 也要在注册表中保留最后可用的路由；
 删除 ID 会让记录该 ID 的历史会话无法恢复。政策（沙箱、审批、env 策略、`service_tier` 等）与 Codex 本体和
 ChatGPT 桌面端写入的机器本地状态（`[projects.*]` trust、`[hooks.state]`、`[mcp_servers.*]`、`[plugins.*]`、
@@ -663,37 +695,6 @@ Native 读写/收集和内核测试需要允许 Seatbelt 执行的父环境。�
 `AGENT_SANDBOX_KERNEL_TESTS=1`、`SRT_TEST_BIN=/absolute/path/to/srt`（已安装 0.0.79）。缺少前置条件
 应标为失败/未验证，不使用更弱 fallback。[实施证据](docs/gateflow/official-provider-catalogs/implementation.md)
 记录实际结果；真实厂商接受情况与 desktop/未来 runtime 兼容性另行验证。
-
-### 手动恢复旧版 reasoning 历史
-
-`repair-codex-reasoning-history.py` 保留用于明确手动执行的旧版 payload 恢复。launcher 不会调用它，
-它也不能绕过 Codex 的 provider 不匹配边界。原会话只读时，请使用上文的原生续接流程。
-此工具在指定 `--apply` 时会主动修改已保存的 reasoning 历史。
-
-旧版 Responses 历史可能在 reasoning 记录的 `content` 数组里保存 `reasoning_text`，导致 OpenAI payload
-校验报错 `Invalid 'input[n].content': array too long`（见[历史上游问题 #36551](https://github.com/openai/codex/issues/36551)）。
-若要手动恢复这类旧版 payload，先退出所有正在使用该会话的 Codex 窗口，在 `~/.codex/sessions/` 中找到对应的 rollout，再执行：
-
-```bash
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl --apply
-# 针对旧版 payload 的加密推理错误或 reasoning item ID 不存在：
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl --drop-reasoning-model k3 --drop-reasoning-model kimi-k3 --drop-reasoning-model mimo-v2.6-pro
-python3 scripts/repair-codex-reasoning-history.py /path/to/rollout-<session-id>.jsonl --drop-reasoning-model k3 --drop-reasoning-model kimi-k3 --drop-reasoning-model mimo-v2.6-pro --apply
-```
-
-第一条命令只统计命中数。`--apply` 只将非空且全为 `reasoning_text` 的 reasoning `content` 改为 `null`，
-替换前在原目录保存带时间戳的私有备份。第三方加密推理内容仍可能校验失败，其 item ID 也可能在 OpenAI
-端点不存在。此时按来源模型使用 `--drop-reasoning-model`：只删除这些模型的 reasoning 记录，保留对话和工具历史。
-被删记录中的内部推理及推理摘要不再出现在修复后的会话中，但仍保留在带时间戳的备份里。
-参数精确匹配 `turn_context` 记录的逻辑模型名，而非 endpoint 的上游 wire 模型名或 profile 别名。
-示例同时覆盖旧版 Kimi 的 `k3`、`kimi-k3` 和 MiMo `mimo-v2.6-pro`；没有匹配项时工具会警告。
-修复后的 rollout 和备份均收紧为仅所有者可访问（原文件允许所有者写入时为 `0600`）。
-再次运行相同修复命令应显示零条命中。恢复后的线程能否使用所选 provider 仍由 Codex 决定；
-删除 reasoning 并不能让原线程接受跨 provider 输入。
-若工具报告不支持的 reasoning 内容或 JSONL 损坏，会保持原文件不变；需单独检查报错行。需要回滚时，
-先再次退出会话，再把命令输出的 `rollout-*.jsonl.backup-<timestamp>` 文件复制覆盖原 rollout。
-确认手动恢复结果前保留备份。
 
 ### 切换 sandbox 模式
 
@@ -954,7 +955,6 @@ scripts/
   sub-agent-preflight
   sync-codex-providers.py
   patch-codex-model-catalog.py
-  repair-codex-reasoning-history.py
   sync-codex-model-defaults.py
   sync-agent-tools.sh
   sync-codex-agent.sh
@@ -964,7 +964,7 @@ tests/
   test_install_endpoints.py
   test_codex_model_defaults.py
   test_provider_registry.py
-  test_repair_codex_reasoning_history.py
+  test_magpie.py
 ```
 
 ## 维护流程
@@ -990,13 +990,12 @@ codex-agent/profiles/<agent-id>/config.toml
 codex-agent/bin/
 codex-agent/shim-routes.json
 scripts/patch-codex-model-catalog.py
-scripts/repair-codex-reasoning-history.py
 scripts/sync-codex-model-defaults.py
 scripts/sync-codex-providers.py
 tests/test_codex_model_defaults.py
 tests/test_provider_registry.py
 tests/test_install_endpoints.py
-tests/test_repair_codex_reasoning_history.py
+tests/test_magpie.py
 ```
 
 校验全部 skills：
