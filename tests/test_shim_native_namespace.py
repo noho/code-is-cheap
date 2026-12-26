@@ -262,6 +262,32 @@ class ServiceContracts(unittest.TestCase):
             self.assertTrue(all(json.loads(b)['tools']==doc['tools'] for _,_,b in seen))
 
 
+def transport_tree(source, *, archived=False):
+    """Apply the expected routing delta to the pinned archives before comparing transport."""
+    if archived:
+        source = source.decode().replace(
+            'selected = endpoint_module().connection(route["endpoint_id"], "codex", require_key=True)',
+            'module = endpoint_module()\n'
+            '                snapshot = module.load_endpoints()\n'
+            '                selected = module.connection(route["endpoint_id"], "codex", snapshot, require_key=True)',
+        ).replace(
+            '            source = route["from"] if guardian else route["to"]',
+            '            if guardian and selected:\n'
+            '                target = module.auto_mode_model(snapshot, route["endpoint_id"], "codex", target)\n'
+            '            source = route["from"] if guardian else route["to"]',
+        )
+    tree = ast.parse(source)
+    # Exclude the module description and route display text, retaining server startup.
+    if ast.get_docstring(tree):
+        tree.body.pop(0)
+    tree.body = [n for n in tree.body if getattr(n, 'name', None) != 'route_description']
+    main = next(n for n in tree.body if getattr(n, 'name', None) == 'main')
+    for call in ast.walk(main):
+        if (isinstance(call, ast.Call) and getattr(call.func, 'id', None) == 'print'
+                and "r['listen']" in ast.unparse(call.args[0])):
+            call.args[0] = ast.Constant('route display')
+    return tree
+
 
 class LoggingContracts(unittest.TestCase):
     @classmethod
@@ -294,9 +320,9 @@ class LoggingContracts(unittest.TestCase):
                 for v in ast.walk(n)))]
         return ast.dump(handler)
 
-    def test_a4_baseline_all_nonlogging_source_semantics_unchanged(self):
-        old, new = (ast.parse(source) for source in
-                    (self.source,(ROOT/'codex-agent/bin/codex-auto-review-shim').read_bytes()))
+    def test_a4_baseline_transport_unchanged_outside_logging_and_model_selection(self):
+        old = transport_tree(self.source, archived=True)
+        new = transport_tree((ROOT/'codex-agent/bin/codex-auto-review-shim').read_bytes())
         old_handler, new_handler = (next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Handler')
                                     for tree in (old,new))
         self.assertEqual(self.without_request_diagnostics(old_handler),
@@ -380,7 +406,8 @@ class LoggingContracts(unittest.TestCase):
                                     {k:v for k,v in response.getheaders() if k not in ('Server','Date')},
                                     seen[0][0],gzip.decompress(seen[0][2])))
                             finally:conn.close()
-                            endpoint.return_value.connection.assert_called_once_with('offline','codex',require_key=True)
+                            snapshot = (endpoint.return_value.load_endpoints.return_value,) if module is current else ()
+                            endpoint.return_value.connection.assert_called_once_with('offline','codex',*snapshot,require_key=True)
                             self.assertEqual(seen[0][1]['Authorization'],'Bearer KEY_OFFLINE_PRIVATE')
                             self.assertIsNone(seen[0][1].get('X-Api-Key'));self.assertIsNone(seen[0][1].get('Api-Key'))
                 if module is current:
@@ -724,12 +751,14 @@ class LiteLocationContracts(unittest.TestCase):
         directory=EVIDENCE/'kimi/namespace-scenario-a-attempt-2'
         source=gzip.decompress((directory/(baseline+'.source.gz')).read_bytes())
         self.assertEqual(hashlib.sha256(source).hexdigest(),baseline)
-        old_defs={n.name:ast.dump(n) for n in ast.parse(source).body if isinstance(n,(ast.FunctionDef,ast.ClassDef))}
-        new_defs={n.name:ast.dump(n) for n in ast.parse((ROOT/'codex-agent/bin/codex-auto-review-shim').read_bytes()).body if isinstance(n,(ast.FunctionDef,ast.ClassDef))}
+        old = transport_tree(source, archived=True)
+        new = transport_tree((ROOT/'codex-agent/bin/codex-auto-review-shim').read_bytes())
+        old_defs={n.name:ast.dump(n) for n in old.body if isinstance(n,(ast.FunctionDef,ast.ClassDef))}
+        new_defs={n.name:ast.dump(n) for n in new.body if isinstance(n,(ast.FunctionDef,ast.ClassDef))}
         self.assertEqual(set(old_defs),set(new_defs))
         self.assertEqual([k for k in old_defs if k!='Handler' and old_defs[k]!=new_defs[k]],['native_agent_request'])
-        handlers=[next(n for n in ast.parse(s).body if isinstance(n,ast.ClassDef) and n.name=='Handler')
-                  for s in (source,(ROOT/'codex-agent/bin/codex-auto-review-shim').read_bytes())]
+        handlers=[next(n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='Handler')
+                  for tree in (old,new)]
         self.assertEqual(*(LoggingContracts.without_request_diagnostics(h) for h in handlers))
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'baseline.py';path.write_bytes(source)

@@ -92,6 +92,138 @@ def stage_helper(bins):
     (bins / "python3").symlink_to(sys.executable)
 
 
+class CodexGuardianTests(unittest.TestCase):
+    parents = ("mimo", "glm", "qwen", "hy", "minimax", "kimi")
+    url = "https://gateway.invalid/custom/v1"
+    complete = b"event: response.completed\n"
+
+    def setUp(self):
+        self.home = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"HOME": self.home}, clear=True))
+        routes = json.loads((ROOT / "codex-agent/shim-routes.json").read_text())
+        self.routes = {r["endpoint_id"]: {"from": routes["from"], **r} for r in routes["routes"]}
+        self.module = shim.endpoint_module()
+
+    def send(self, provider, model="codex-auto-review", replies=None):
+        handler = Mock(spec=shim.Handler)
+        handler.route = self.routes[provider]
+        handler.path = handler.route["request_prefix"] + "/responses"
+        handler.command, handler._summary = "POST", shim.Handler._summary
+        body = gzip.compress(json.dumps({
+            "model": model, "input": [{"type": "additional_tools", "id": "at_native", "tools": []}],
+            "text": {"format": {"type": "json_schema", "schema": {}}},
+        }).encode())
+        handler.headers = {"Content-Length": str(len(body)), "Content-Encoding": "gzip",
+                           "Authorization": "WRONG", "X-Api-Key": "WRONG", "Api-Key": "WRONG"}
+        handler.rfile, handler.wfile = io.BytesIO(body), io.BytesIO()
+        responses = []
+        for status, payload in replies or [(200, self.complete)]:
+            response = Mock(status=status, headers={})
+            response.read.return_value = payload
+            response.read1.side_effect = [payload, b""]
+            responses.append(response)
+        with (patch.object(shim, "upstream_open", side_effect=responses) as opening,
+              patch.object(self.module, "load_endpoints", wraps=self.module.load_endpoints) as load):
+            shim.Handler._handle(handler)
+            load.assert_called_once_with()
+        requests = [call.args[0] for call in opening.call_args_list]
+        for response in responses[:len(requests)]:
+            if model == "codex-auto-review":
+                response.read.assert_called_once()
+                response.read1.assert_not_called()
+            else:
+                response.read.assert_not_called()
+                self.assertEqual(response.read1.call_count, 2)
+        return handler, requests
+
+    def check_wire(self, request, selected, expected):
+        self.assertEqual(request.full_url, selected["base_url"].rstrip("/") + "/responses")
+        self.assertEqual(request.get_header("Authorization"), "Bearer " + selected["api_key"])
+        self.assertIsNone(request.get_header("X-api-key"))
+        self.assertIsNone(request.get_header("Api-key"))
+        wire = json.loads(gzip.decompress(request.data))
+        self.assertEqual(wire["model"], expected)
+        return wire
+
+    def test_exact_raw_pairs_and_ordinary_isolation(self):
+        for provider in self.parents:
+            sibling = provider + "-flash"
+            for url in (self.url, self.url + "/", "https://other.invalid/v1"):
+                with self.subTest(provider=provider, sibling_url=url):
+                    selected = conn(self.url, provider + "/main", provider + "-key")
+                    flash = conn(url, sibling + "/review", sibling + "-key")
+                    private_doc(self.home, {"default": {}, "override": {
+                        provider: {"codex": selected},
+                        sibling: {"codex": flash, "claude": conn(self.url, "wrong[1m]", "claude-key")},
+                    }})
+                    expected = flash if url == self.url else selected
+                    handler, (request,) = self.send(provider)
+                    wire = self.check_wire(request, selected, expected["upstream_model"])
+                    self.assertEqual(wire["text"]["format"]["type"],
+                                     "json_object" if provider == "mimo" else "json_schema")
+                    self.assertEqual(wire["input"][0]["id"], "msg_native" if provider == "qwen" else "at_native")
+                    self.assertEqual(handler.wfile.getvalue(), self.complete)
+                    for key in (selected["api_key"], flash["api_key"]):
+                        self.assertNotIn(key, str(handler._log.call_args_list))
+                    _, (ordinary,) = self.send(provider, self.routes[provider]["to"])
+                    self.check_wire(ordinary, selected, selected["upstream_model"])
+
+    def test_unmapped_routes_keep_selected_model_even_on_shared_url(self):
+        entries = {p: {"codex": conn(self.url, p + "/model", p + "-key")} for p in self.routes}
+        private_doc(self.home, {"default": entries})
+        for provider in self.routes.keys() - set(self.parents):
+            with self.subTest(provider=provider):
+                _, (request,) = self.send(provider)
+                self.check_wire(request, entries[provider]["codex"], provider + "/model")
+
+    def test_managed_route_display_only_names_logical_models(self):
+        route = self.routes["mimo"] | {"upstream": self.url}
+        description = shim.route_description(route)
+        self.assertIn("session=" + route["to"], description)
+        self.assertIn("guardian=codex-auto-review", description)
+        self.assertNotIn("->", description)
+        self.assertNotIn(self.url, description)
+
+    def test_keyless_factory_sibling_and_missing_sibling(self):
+        selected = conn(FACTORY["default"]["kimi"]["codex"]["base_url"], "private-main", "selected-key")
+        private_doc(self.home, {"default": {"kimi": {"codex": selected}}})
+        _, (request,) = self.send("kimi")
+        self.check_wire(request, selected, "k3.2-flash")
+        factory = copy.deepcopy(FACTORY)
+        del factory["default"]["kimi-flash"]
+        with patch.object(self.module, "factory_document", return_value=factory):
+            _, (request,) = self.send("kimi")
+            self.check_wire(request, selected, "private-main")
+
+    def test_selected_key_and_override_validation_still_required(self):
+        for missing in ("glm", "glm-flash"):
+            selected = conn(self.url, "main", "" if missing == "glm" else "selected-key")
+            flash = conn(self.url, "review", "" if missing == "glm-flash" else "sibling-key")
+            private_doc(self.home, {"default": {"glm": {"codex": selected}},
+                                    "override": {"glm-flash": {"codex": flash}}})
+            handler, requests = self.send("glm")
+            self.assertEqual(requests, [])
+            self.assertEqual(handler.send_error.call_args.args[0], 503)
+            self.assertNotIn("-key", str(handler._log.call_args_list))
+
+    def test_fresh_snapshot_between_requests_and_fixed_target_through_retries(self):
+        for version in ("first", "second"):
+            url = self.url + "/" + version + "/"
+            selected = conn(url, "main", version + "-key")
+            flash = conn(url, version + "/review", "")
+            private_doc(self.home, {"default": {"hy-flash": {"codex": flash}},
+                                    "override": {"hy": {"codex": selected}}})
+            handler, requests = self.send("hy", replies=[(200, b"partial"), (200, self.complete)])
+            self.assertEqual(len(requests), 2)
+            self.assertEqual(handler.wfile.getvalue(), self.complete)
+            for request in requests:
+                self.check_wire(request, selected, version + "/review")
+            handler, (request,) = self.send("hy", replies=[(400, b"model unavailable")])
+            self.check_wire(request, selected, version + "/review")
+            handler.send_response.assert_called_once_with(400)
+            self.assertEqual(handler.wfile.getvalue(), b"model unavailable")
+
+
 class EndpointTests(unittest.TestCase):
     def run_helper(self, home, *args):
         return subprocess.run(

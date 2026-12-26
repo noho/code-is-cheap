@@ -5,9 +5,10 @@ Codex's guardian (approvals_reviewer = "auto_review") always asks for the
 catalog model id `codex-auto-review`, but inherits the session's provider.
 Third-party endpoints do not serve that id, so every escalation fails closed.
 
-This shim sits in front of a provider and maps the guardian model id and the
-managed route's logical model id to the selected upstream model. It passes
-other model ids through, including compressed bodies and streaming responses.
+Managed routes map the logical session id to the selected upstream model.
+Only guardian requests can use a Flash sibling's Codex model on an exact
+base URL match. The selected provider supplies the URL, key and transport
+settings in either case. Other model ids pass through.
 
 Multi-route mode (one process, one listener per provider):
 
@@ -20,11 +21,10 @@ Multi-route mode (one process, one listener per provider):
       ]
     }
 
-  Managed routes resolve a base URL, upstream model and Bearer API key from
-  one snapshot of user-owned ~/.config/agent-tools/endpoints.json on every
-  request. Incoming credentials are replaced; redirects are refused.
-  request_prefix is
-  stripped from the incoming path before appending it to that upstream base.
+  Managed routes resolve one snapshot of factory defaults and user-owned
+  ~/.config/agent-tools/endpoints.json on every request. Incoming credentials
+  are replaced and redirects refused. The shim strips request_prefix from
+  the incoming path before appending it to the selected upstream base.
   Explicit upstream routes (e.g. test/single-route deployments) forward the
   path verbatim, de-duplicating a trailing /v1 prefix.
 
@@ -37,7 +37,7 @@ Single-route mode (no routes file) -- configured entirely by environment:
 
 Other flags:
 
-  --routes           print the resolved routes and exit
+  --routes           print route identities and exit
   --check '<json>'   print the rewritten body for a sample request and exit
 """
 
@@ -628,7 +628,9 @@ class Handler(BaseHTTPRequestHandler):
         selected = None
         try:
             if route.get("endpoint_id"):
-                selected = endpoint_module().connection(route["endpoint_id"], "codex", require_key=True)
+                module = endpoint_module()
+                snapshot = module.load_endpoints()
+                selected = module.connection(route["endpoint_id"], "codex", snapshot, require_key=True)
             url = route_url(route, self.path, selected)
         except ValueError:
             self._log("connection error: invalid private settings or missing selected API key")
@@ -654,6 +656,8 @@ class Handler(BaseHTTPRequestHandler):
         native_map = MappingProxyType({})
         if plain:
             target = selected["upstream_model"] if selected else route["to"]
+            if guardian and selected:
+                target = module.auto_mode_model(snapshot, route["endpoint_id"], "codex", target)
             source = route["from"] if guardian else route["to"]
             transformed, n = plain, 0
             if route.get("agent_message_fix"):
@@ -831,6 +835,13 @@ def _make_server(route: dict):
     return srv
 
 
+def route_description(route):
+    if route.get("endpoint_id"):
+        return (f"endpoint:{route['endpoint_id']}  (session={route['to']} "
+                f"guardian={route['from']} models resolved per request)")
+    return f"{route['upstream']}  ({route['from']} -> {route['to']})"
+
+
 def main():
     argv = sys.argv[1:]
 
@@ -856,7 +867,7 @@ def main():
 
     if argv[:1] == ["--routes"]:
         for r in routes:
-            print(f"{r['listen']:>16}  {('endpoint:' + r['endpoint_id']) if r.get('endpoint_id') else r['upstream']}   ({r['from']} -> {r['to']})")
+            print(f"{r['listen']:>16}  {route_description(r)}")
         return 0
 
     servers = []
@@ -867,7 +878,7 @@ def main():
             print(f"[shim] cannot bind {r['listen']}: {e}", file=sys.stderr, flush=True)
             return 1
         print(
-            f"[shim] {r['listen']} -> {('endpoint:' + r['endpoint_id']) if r.get('endpoint_id') else r['upstream']}  ({r['from']} -> {r['to']})",
+            f"[shim] {r['listen']} -> {route_description(r)}",
             file=sys.stderr, flush=True,
         )
 
