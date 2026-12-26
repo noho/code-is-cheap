@@ -473,6 +473,10 @@ Claude uses its own `/v1/models` list and the gateway root. For this launch only
 disables any user or project `apiKeyHelper` and overrides saved credentials, custom headers and cloud
 switches with local settings and the public `magpie-claude` marker. It reserves `--settings` for these
 overrides and leaves your settings files unchanged.
+Only `magpie_claude` defaults `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` to `1` for the native
+searchable `/model` menu (tested on Claude Code 2.1.358). Only a literal `0` in the process environment
+disables Claude's native discovery. Run `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 magpie_claude`
+to opt out for one launch. Startup model selection stays the same.
 All three Magpie launchers add `127.0.0.1` to `NO_PROXY` and `no_proxy` for that launch, preserving
 existing exemptions and proxy settings.
 Codex uses Responses under `/v1` and loads `/v1/codex/models` natively for `/model`.

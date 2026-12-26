@@ -274,6 +274,17 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
         self.assertFalse(self.trace.exists())
         self.assertEqual(settings.read_text(), original)
 
+    def test_claude_gateway_model_discovery(self):
+        key = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"
+        self.response.write_text(json.dumps({"data": [{"id": MODEL}]}) + "200")
+        for value, expected in ((None, "1"), ("0", "0"), ("", "1"), ("fixture-secret", "1")):
+            with self.subTest(value=value):
+                if value is not None:
+                    self.env[key] = value
+                native = self.launch("magpie_claude")
+                self.assertEqual(native["env"][key], expected)
+                self.assertEqual(json.loads(native["args"][1])["env"][key], expected)
+
     def test_magpie_clients_bypass_loopback_without_publishing_proxy_urls(self):
         proxies = {"HTTP_PROXY": "http://user:proxy-pass@proxy.invalid",
                    "all_proxy": "socks5://user:proxy-pass@other.invalid"}
@@ -311,7 +322,7 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             native = self.launch("mimo_claude", *args)
             self.assertEqual(native["args"][0], "--settings")
             self.assertNotIn("apiKeyHelper", json.loads(native["args"][1]))
-            for key in ("NO_PROXY", "no_proxy"):
+            for key in ("NO_PROXY", "no_proxy", "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"):
                 self.assertNotIn(key, native["env"])
                 self.assertNotIn(key, json.loads(native["args"][1])["env"])
 

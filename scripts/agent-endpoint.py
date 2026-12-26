@@ -379,11 +379,13 @@ def magpie_claude_settings(args):
         if targets != "*" and "127.0.0.1" not in targets.split(","):
             targets = f"{targets},127.0.0.1" if targets else "127.0.0.1"
         bypass[name] = targets
+    discovery = os.environ.get("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY")
     # Leave /model, effort and model-specific limits to the client and gateway.
     return {
         **bypass,
         "ANTHROPIC_BASE_URL": MAGPIE,
         "ANTHROPIC_MODEL": magpie_model("claude", explicit),
+        "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "0" if discovery == "0" else "1",
         # Claude can load these from settings.json after environment scrubbing.
         "ANTHROPIC_AUTH_TOKEN": "magpie-claude",
         "ANTHROPIC_API_KEY": "",

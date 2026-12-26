@@ -444,6 +444,10 @@ Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.code
 Claude 使用网关根地址和自己的 `/v1/models` 列表。`magpie_claude` 保留 `--settings` 参数，
 仅在本次启动中禁用用户或项目设置中的 `apiKeyHelper`，并用本地配置和公开标记 `magpie-claude`
 覆盖已保存的凭据、自定义请求头和云服务开关，不改写设置文件。
+仅 `magpie_claude` 默认将 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 设为 `1`，启用原生可搜索的
+`/model` 菜单（已在 Claude Code 2.1.358 上测试）。只有进程环境变量的值恰好为 `0` 时才会关闭 Claude 的原生模型发现。
+运行 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 magpie_claude` 可仅对本次启动关闭该功能，
+启动时的模型选择规则保持不变。
 三个 Magpie 启动器都只在本次启动中将 `127.0.0.1` 加入 `NO_PROXY` 和 `no_proxy`，保留已有的代理例外和代理设置。
 Codex 通过 `/v1` 调用 Responses，原生加载 `/v1/codex/models`，可用 `/model` 切换模型。
 所有模型共用 `magpie` provider。
