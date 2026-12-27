@@ -117,6 +117,50 @@ print(json.dumps(dict(args=sys.argv[1:], env=env)))
             native["route"] = route
         return native
 
+    def codex_with_error_fd(self):
+        # Reserve stdout for the error pipe, separate from native output.
+        return subprocess.run(["zsh", "-f", "-c",
+                               'source "$1"; AGENT_RUN_ERROR_FD=3 magpie_codex 3>&1 >native',
+                               "_", str(self.launcher)], cwd=self.home, env=self.env,
+                              capture_output=True, text=True, timeout=10)
+
+    def test_codex_pre_exec_errors_report_to_error_fd(self):
+        def check_failure(cause):
+            run = self.codex_with_error_fd()
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertIn(cause, run.stderr)
+            self.assertIn("before native exec", run.stdout)
+            self.assertNotIn(KEY, run.stdout)
+            self.assertNotRegex(run.stdout, r"(?i)api_key|authorization")
+
+        self.private.unlink()
+        check_failure("endpoints.json")
+        self.configure(REMOTE, KEY)
+        self.private.chmod(0o644)
+        check_failure("mode 600")
+        self.configure(REMOTE, "")
+        check_failure("Gateway Key")
+        self.configure(REMOTE, KEY)
+        self.stub("curl", "sys.exit(7)")
+        check_failure("Magpie is running")
+
+    def test_codex_exec_closes_empty_error_fd(self):
+        self.stub("codex", '''
+import errno
+assert "AGENT_RUN_ERROR_FD" not in os.environ
+try:
+    os.fstat(3)
+except OSError as error:
+    assert error.errno == errno.EBADF
+else:
+    sys.exit("inherited error fd")
+print("started")
+''')
+        run = self.codex_with_error_fd()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((self.home / "native").read_text(), "started\n")
+        self.assertEqual(run.stdout, "")
+
     def test_private_connection_required_before_any_request(self):
         self.private.unlink()
         for command in LAUNCHERS:

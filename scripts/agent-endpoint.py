@@ -641,7 +641,7 @@ def main(error_fd=None):
         raise
     # Connection queries intentionally return to the launcher during setup.
     # Only the terminal exec invocation owns the error handoff.
-    if not (args.exec_native or args.launch_claude):
+    if not (args.exec_native or args.launch_claude or args.magpie_codex):
         error_fd = None
     try:
         if args.runner_error_contract:
