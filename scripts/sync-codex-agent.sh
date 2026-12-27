@@ -25,6 +25,15 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 target_root="${CODEX_AGENT_TARGET:-$HOME/.codex-agent}"
 shared_home="${CODEX_SHARED_HOME:-$HOME/.codex}"
 shim_label="com.leo.codex-auto-review-shim"
+wrapper="Codex 第三方模型代理"
+wrapper_dest="$target_root/launchd/$wrapper"
+
+# Protect a same-named manual launcher in bin before writing any sync targets.
+if [[ -L "$target_root/launchd" || "$target_root/launchd" -ef "$target_root/bin" ||
+      -L "$wrapper_dest" || "$wrapper_dest" -ef "$target_root/bin/$wrapper" ]]; then
+  echo "ERROR: unsafe launchd wrapper destination: $wrapper_dest" >&2
+  exit 1
+fi
 
 # Validate effective settings (local overrides + defaults), without writing user files.
 python3 "$repo_root/scripts/agent-endpoint.py" --check
@@ -174,8 +183,7 @@ for src in "$repo_root"/codex-agent/bin/*; do
   install -m 755 "$src" "$target_root/bin/$(basename "$src")"
   echo "synced bin: $(basename "$src")"
 done
-wrapper="Codex 第三方模型代理"
-install -m 755 "$repo_root/codex-agent/launchd/$wrapper" "$target_root/launchd/$wrapper"
+install -m 755 "$repo_root/codex-agent/launchd/$wrapper" "$wrapper_dest"
 echo "synced launchd: $wrapper"
 
 # --- shim routes ------------------------------------------------------------
