@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -85,17 +86,20 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
         if (not magpie_model or card.get("model_provider") != "magpie"
                 or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)):
             raise ValueError("expected the Magpie card and a selected model")
-        options = json.loads(magpie_route or "{}")
-        if (not isinstance(options, dict) or set(options) - {"base_url", "model_catalog_url", "env_key"}
-                or not isinstance(options.get("base_url"), str)
-                or options.get("model_catalog_url") != options["base_url"] + "/codex/models"
-                or options.get("env_key", "MAGPIE_API_KEY") != "MAGPIE_API_KEY"):
-            raise ValueError("expected public Magpie route options")
+        expected = json.loads(magpie_route or "{}")
+        if (not isinstance(expected, dict) or not isinstance(expected.get("base_url"), str)
+                or not expected["base_url"].endswith("/v1")
+                or expected.get("model_catalog_url") != expected["base_url"] + "/codex/models"):
+            raise ValueError("expected a public Magpie route")
+        root = expected["base_url"].removesuffix("/v1")
+        if ("env_key" in expected
+                and expected["env_key"] != "MAGPIE_API_KEY_" + hashlib.sha256(root.encode()).hexdigest()):
+            raise ValueError("expected a gateway-specific Magpie environment variable")
         # Replace the entire previous route, including old auth and nested tables.
         section = "model_providers.magpie"
         base_sections = {k: v for k, v in base_sections.items() if not k.startswith(section + ".")}
-        shared_sections[section] = apply_scalars(
-            shared_sections[section], {k: json.dumps(v) for k, v in options.items()})
+        options = {k: json.dumps(expected[k]) for k in ("base_url", "model_catalog_url", "env_key") if k in expected}
+        shared_sections[section] = apply_scalars(shared_sections[section], options)
         # The CLI's saved model, effort and UI preferences belong to its own home.
         card_sections = {}
         overrides = {"model_provider": '"magpie"', "model": json.dumps(magpie_model, ensure_ascii=False)}
@@ -134,7 +138,16 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
 
     parts = [header.rstrip()]
     parts += [body.rstrip() for body in base_sections.values()]
-    return "\n\n".join(p for p in parts if p) + "\n"
+    text = "\n\n".join(p for p in parts if p) + "\n"
+    if magpie_model is not None:
+        # Quoted keys or commented table headers can evade the textual replacement.
+        actual = tomllib.loads(text)
+        provider = actual["model_providers"]["magpie"]
+        if (actual.get("model_provider") != "magpie" or actual.get("model") != magpie_model
+                or stale.intersection(actual) or provider != expected
+                or provider["supports_websockets"] is not False or provider["requires_openai_auth"] is not False):
+            raise ValueError("unsafe Magpie App configuration")
+    return text
 
 
 def check_private(info: os.stat_result, name: str) -> None:
@@ -227,7 +240,7 @@ def main() -> int:
     selection = ap.add_mutually_exclusive_group()
     selection.add_argument("--magnitude-options", help="launcher-selected Magnitude TOML settings")
     selection.add_argument("--magpie-model", help="initial model for the shared Magpie App home")
-    ap.add_argument("--magpie-route", help="public Magpie provider overrides")
+    ap.add_argument("--magpie-route", help="expected public Magpie provider including route overrides")
     ap.add_argument("--business-tier", choices=("business-x", "business-max"),
                     help="compose from the Business account and seed a private app login")
     args = ap.parse_args()
@@ -256,10 +269,13 @@ def main() -> int:
     try:
         text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options, args.magpie_model,
                             magpie_route=args.magpie_route, bootstrap=bootstrap)
-    except ValueError as exc:
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+        if args.magpie_model is not None:
+            ap.error("Cannot safely compose Magpie App configuration.")
         ap.error(str(exc))
-    if args.magnitude_options or args.magpie_model:
+    if args.magnitude_options:
         tomllib.loads(text)
+    if args.magnitude_options or args.magpie_model:
         with tempfile.NamedTemporaryFile(mode="w", dir=out_path.parent, delete=False) as f:
             tmp = Path(f.name)
             try:

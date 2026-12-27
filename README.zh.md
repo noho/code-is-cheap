@@ -466,22 +466,28 @@ Codex 恢复会话时若未指定模型，会使用上述启动器默认值。�
 Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.codex/magpie.config.toml`。
 启动器保留该文件，按需用 `--model` 传入默认模型。App 首次启动时不继承 CLI 的默认推理强度。
 再次启动时更新 provider 和启动模型，保留 App 自己保存的推理强度和其他偏好，并清除过时的模型目录覆盖设置。
+替换 App 配置前，启动器会根据共享模板和本次路由核对完整的 Magpie provider。
+如果仍有旧路由或目录覆盖设置残留，启动器会报错退出，原文件保持不变。
 
-模型发现请求使用 Gateway Key 进行 Bearer 认证。Claude 使用网关根地址和自己的 `/v1/models` 列表。
+模型发现请求使用 Gateway Key 进行 Bearer 认证。如果任一模型 ID 或 slug 包含已配置的完整非空密钥，
+三个启动器都会拒绝该列表，错误信息不会显示模型名或密钥。Claude 使用网关根地址和自己的 `/v1/models` 列表。
 启动器仅通过子进程的 `ANTHROPIC_AUTH_TOKEN` 传入令牌（无密钥回环连接使用公开标记 `magpie-claude`）。
 请使用支持 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` 的 Claude Code，避免已保存的凭据覆盖该令牌。
 启动器保留 `--settings` 参数，仅在本次启动中禁用 `apiKeyHelper`、自定义请求头和其他云服务开关，
 保留用户和项目设置。
-仅 `magpie_claude` 默认将 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 设为 `1`，启用原生可搜索的
-`/model` 菜单（已在 Claude Code 2.1.358 上测试）。只有进程环境变量的值恰好为 `0` 时才会关闭 Claude 的原生模型发现。
+仅 `magpie_claude` 默认将 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 设为 `1`，启用原生 `/model` 菜单。
+Claude Code 客户端决定是否显示搜索框。实测 2.1.358 中，短列表可用方向键选择，长列表可搜索。
+只有进程环境变量的值恰好为 `0` 时才会关闭 Claude 的原生模型发现。
 运行 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 magpie_claude` 可仅对本次启动关闭该功能，
 启动时的模型选择规则保持不变。
 三个 Magpie 启动器都只在本次启动中将配置的主机加入 `NO_PROXY` 和 `no_proxy`，保留已有的代理例外和代理设置。
 Codex 通过 `/v1` 调用 Responses，原生加载 `/v1/codex/models`，可用 `/model` 切换模型。
-图像工具保留 actor 请求头。需要认证时，Codex 通过 `env_key` 读取 `MAGPIE_API_KEY`。
-在 macOS 上，ChatGPT 从 `open` 的进程环境继承密钥。给 `--env` 只传变量名会清空该变量。
+图像工具保留 actor 请求头。需要认证时，CLI 读取 `MAGPIE_API_KEY`。
+App 的 `env_key` 为 `MAGPIE_API_KEY_<sha256>`，摘要仅由去掉末尾斜杠的公开网关根地址计算。
+每次启动只传入当前网关的凭据变量，即使进程稍后读到另一网关的配置，也不会把自己的密钥发给对方。
+在 macOS 上，ChatGPT 从 `open` 的进程环境继承该变量。给 `--env` 只传变量名会清空该变量。
 密钥不会写入启动参数、日志、TOML 或父 shell。
-切换网关或密钥时，请退出由 `magpie_codex_app` 启动的 ChatGPT 桌面实例，再重新启动该实例以加载新配置。Magpie 网关保持运行即可。
+切换网关或密钥前，请先退出由 `magpie_codex_app` 启动的 ChatGPT 桌面实例，更新 `endpoints.json` 后再重新启动该实例。Magpie 网关保持运行即可。
 所有模型共用 `magpie` provider。
 CLI 共用 `~/.codex`。所有 Magpie App 模型共用 `~/.codex-agent/app-data/magpie/home`，
 与 CLI 和 Business 各自独立。

@@ -18,6 +18,10 @@ MODEL = "local/owner/model/v2"
 PREFERRED = "group/preferred"
 
 
+def app_key_name(root):
+    return "MAGPIE_API_KEY_" + hashlib.sha256(root.encode()).hexdigest()
+
+
 class MagpieTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -61,7 +65,7 @@ class MagpieTests(unittest.TestCase):
         self.stub("curl", '''
 root = Path(__file__).parent
 headers = sys.stdin.read().replace("gateway-private-fixture", "<gateway>")
-assert "MAGPIE_API_KEY" not in os.environ
+assert not any(k.startswith("MAGPIE_API_KEY") for k in os.environ)
 assert "HTTP_PROXY" not in os.environ
 assert sys.argv[1] == "-q" and "--noproxy" in sys.argv and "--max-time" in sys.argv
 assert "-L" not in sys.argv and "--location" not in sys.argv
@@ -71,9 +75,9 @@ sys.stdout.write((root/"response").read_text())
         for client in ("codex", "claude", "fake-open"):
             self.stub(client, '''
 env = dict(os.environ)
-for key in ("ANTHROPIC_AUTH_TOKEN", "MAGPIE_API_KEY"):
-    if env.get(key) == "gateway-private-fixture":
-        env[key] = "<gateway>"
+for name, value in env.items():
+    if name == "ANTHROPIC_AUTH_TOKEN" or name.startswith("MAGPIE_API_KEY"):
+        env[name] = value.replace("gateway-private-fixture", "<gateway>")
 print(json.dumps(dict(args=sys.argv[1:], env=env)))
 ''')
 
@@ -171,8 +175,9 @@ print(json.dumps(dict(args=sys.argv[1:], env=env)))
                 self.assertNotIn("--setting-sources", native["args"])
                 continue
             self.assertIn("x-openai-actor-authorization: magpie", headers)
-            self.assertEqual(native["env"]["MAGPIE_API_KEY"], "<gateway>")
             if command == "magpie_codex_app":
+                key_name = app_key_name(REMOTE)
+                self.assertNotIn("MAGPIE_API_KEY", native["env"])
                 argv = " ".join(native["args"])
                 self.assertNotIn("MAGPIE_API_KEY", argv)
                 self.assertNotIn(KEY, argv)
@@ -183,8 +188,10 @@ print(json.dumps(dict(args=sys.argv[1:], env=env)))
                 route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
                 self.assertEqual(route["http_headers"], {"x-openai-actor-authorization": "magpie"})
             else:
+                key_name = "MAGPIE_API_KEY"
                 route = native["route"]
-            self.assertEqual(route["env_key"], "MAGPIE_API_KEY")
+            self.assertEqual(route["env_key"], key_name)
+            self.assertEqual(native["env"][key_name], "<gateway>")
             self.assertEqual(route["base_url"], REMOTE + "/v1")
             self.assertEqual(route["model_catalog_url"], REMOTE + "/v1/codex/models")
         self.assertEqual(self.private.read_bytes(), original)
@@ -194,13 +201,41 @@ print(json.dumps(dict(args=sys.argv[1:], env=env)))
             url = f"http://{host}:3425"
             self.configure(REMOTE, KEY, override={"magpie": {"base_url": url, "api_key": ""}})
             native = self.launch("magpie_codex_app")
-            self.assertNotIn("MAGPIE_API_KEY", native["env"])
-            self.assertNotIn("MAGPIE_API_KEY", native["args"])
+            self.assertFalse(any(k.startswith("MAGPIE_API_KEY") for k in native["env"]))
+            self.assertNotIn("MAGPIE_API_KEY", " ".join(native["args"]))
             self.assertNotIn("Authorization:", json.loads(self.trace.read_text())[1])
             route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
             self.assertNotIn("env_key", route)
             self.assertEqual(route["base_url"], url + "/v1")
             self.assertNotIn(REMOTE, app.read_text())
+
+    def test_delayed_app_read_cannot_pair_another_gateway_with_its_key(self):
+        second = "https://second.invalid"
+        self.env.update({app_key_name(url): "fixture-secret" for url in (REMOTE, second)})
+
+        def start(root, key):
+            self.configure(root, key)
+            return self.launch("magpie_codex_app")["env"]
+
+        def read_route(env):
+            config = Path(env["CODEX_HOME"]) / "config.toml"
+            self.assertNotIn(KEY, config.read_text())
+            route = tomllib.loads(config.read_text())["model_providers"]["magpie"]
+            return route["base_url"], env.get(route.get("env_key"))
+
+        # Keep each open process's environment, deferring its config read until the next publish.
+        first = start(REMOTE, KEY)
+        other = start(second, KEY + "-2")
+        self.assertEqual(read_route(other), (second + "/v1", "<gateway>-2"))
+        self.assertEqual(read_route(first), (second + "/v1", None))
+        local = start(ORIGIN, "")
+        self.assertEqual(read_route(other), (ORIGIN + "/v1", None))
+        self.assertFalse(any(k.startswith("MAGPIE_API_KEY") for k in local))
+        again = start(REMOTE, KEY + "-rotated")
+        self.assertEqual(read_route(again), (REMOTE + "/v1", "<gateway>-rotated"))
+        self.assertEqual(again[app_key_name(REMOTE)], "<gateway>-rotated")
+        for env in (other, local):
+            self.assertEqual(read_route(env), (REMOTE + "/v1", None))
 
     def test_one_connection_snapshot_even_if_file_changes_during_discovery(self):
         self.stub("curl", '''
@@ -219,13 +254,41 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
                 self.assertEqual(native["env"]["ANTHROPIC_AUTH_TOKEN"], "<gateway>")
                 self.assertEqual(native["env"]["ANTHROPIC_BASE_URL"], REMOTE)
             else:
-                self.assertEqual(native["env"]["MAGPIE_API_KEY"], "<gateway>")
                 if command == "magpie_codex_app":
                     app = Path(native["env"]["CODEX_HOME"]) / "config.toml"
                     route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
                 else:
                     route = native["route"]
+                self.assertEqual(native["env"][route["env_key"]], "<gateway>")
                 self.assertEqual(route["base_url"], REMOTE + "/v1")
+
+    def test_gateway_key_echo_stops_discovery_before_composition_or_launch(self):
+        self.configure(REMOTE, KEY)
+        self.launch("magpie_codex_app")
+        app = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        before = app.read_bytes()
+        self.stub("compose-codex-app-config.py", 'Path.home().joinpath("composed").touch()')
+        echoed = f"diagnostic/{KEY}/model"
+        self.response.write_text(json.dumps({"data": [{"id": echoed}],
+                                             "models": [{"slug": echoed, "visibility": "list"}]}) + "200")
+        for command in LAUNCHERS:
+            for args in ([], ["--model", echoed]):
+                with self.subTest(command=command, explicit=bool(args)):
+                    error = self.launch(command, *args, fail=True)
+                    self.assertIn("Gateway Key", error)
+                    self.assertNotIn("diagnostic", error)
+                    self.assertNotIn("Traceback", error)
+        self.assertFalse((self.home / "composed").exists())
+        self.assertEqual(app.read_bytes(), before)
+
+    def test_claude_marker_is_public_only_on_keyless_loopback(self):
+        name = "local/magpie-claude"
+        self.response.write_text(json.dumps({"data": [{"id": name}]}) + "200")
+        self.assertEqual(self.launch("magpie_claude")["env"]["ANTHROPIC_MODEL"], name)
+        self.configure(ORIGIN, "magpie-claude")
+        error = self.launch("magpie_claude", fail=True)
+        self.assertIn("Gateway Key", error)
+        self.assertNotIn("magpie-claude", error)
 
     def test_cli_cannot_redirect_gateway_or_catalog(self):
         self.configure(REMOTE, KEY)
@@ -376,6 +439,48 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
                 self.assertTrue(doc["desktop"]["keep"])
         self.assertEqual(before, self.base.read_bytes())
         self.assertIn("model_catalog_json", self.launch("magpie_codex", fail=True))
+
+    def test_app_rejects_stale_toml_without_replacing_preferences(self):
+        self.configure(REMOTE, KEY)
+        self.launch("magpie_codex_app")
+        config = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        saved = config.read_text() + '\n[desktop]\nkeep = true\n'
+        self.configure(ORIGIN, "")
+        for header, extra in (
+            ('"model_catalog_json" = "/fixture-secret"\n', ""),
+            ("'model_catalog_url' = 'https://fixture-secret'\n", ""),
+            ('"model_context_window" = 1234\n', ""),
+            ("", '[model_providers."magpie".query_params]\ntenant = "fixture-secret"\n'),
+            ("", '[model_providers.magpie.env_http_headers] # old\nX = "fixture-secret"\n'),
+        ):
+            with self.subTest(header=header, extra=extra):
+                original = header + saved + extra
+                self.assertTrue(tomllib.loads(original)["desktop"]["keep"])
+                config.write_text(original)
+                self.assertIn("Cannot compose Magpie", self.launch("magpie_codex_app", fail=True))
+                self.assertEqual(config.read_bytes(), original.encode())
+
+        config.write_text(saved + '[model_providers.magpie.query_params]\ntenant = "old"\n')
+        self.launch("magpie_codex_app")
+        doc = tomllib.loads(config.read_text())
+        expected = tomllib.loads(self.base.read_text())["model_providers"]["magpie"]
+        expected.update(base_url=ORIGIN + "/v1", model_catalog_url=ORIGIN + "/v1/codex/models")
+        self.assertEqual(doc["model_providers"]["magpie"], expected)
+        self.assertTrue(doc["desktop"]["keep"])
+
+    def test_app_checks_against_the_template_validated_before_discovery(self):
+        self.launch("magpie_codex_app")
+        config = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        before = config.read_bytes()
+        self.stub("curl", r'''
+base = Path(__file__).resolve().parents[2] / ".codex/config.toml"
+section = "[model_providers.magpie]"
+base.write_text(base.read_text().replace(section, section + '\nquery_params = { tenant = "fixture-secret" }'))
+print('{"models":[{"slug":"auto","visibility":"list"}]}200', end="")
+''')
+        self.configure(REMOTE, KEY)
+        self.assertIn("Cannot compose Magpie", self.launch("magpie_codex_app", fail=True))
+        self.assertEqual(config.read_bytes(), before)
 
     def test_app_refuses_to_compose_into_shared_home(self):
         before = self.base.read_bytes()

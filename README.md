@@ -495,26 +495,34 @@ Codex can save TUI preferences, the last model and reasoning effort in `~/.codex
 The launcher leaves that file intact and supplies the default with `--model` when needed.
 The App starts without the CLI's reasoning default. Relaunching refreshes the provider and startup
 model, keeps the App's saved reasoning effort and other preferences, and clears stale catalog overrides.
+Before replacing the App config, the launcher checks the full Magpie provider against the shared
+template and the current route. If stale route or catalog settings remain, startup stops
+and the original file stays intact.
 
-Discovery sends the Gateway Key as a Bearer token. Claude uses the gateway root and
-`/v1/models`. The launcher supplies the token only in the child's `ANTHROPIC_AUTH_TOKEN`
+Discovery sends the Gateway Key as a Bearer token. If any model ID or slug contains the
+configured nonempty key, all three launchers reject the list without printing the ID or key.
+Claude uses the gateway root and `/v1/models`. The launcher supplies the token only in the
+child's `ANTHROPIC_AUTH_TOKEN`
 (`magpie-claude` is a public marker for keyless loopback). Use Claude Code with
 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` support to keep saved credentials from replacing it.
 The launcher reserves `--settings` to disable `apiKeyHelper`, custom headers and other provider
 switches for this launch. User and project settings remain enabled.
 Only `magpie_claude` defaults `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` to `1` for the native
-searchable `/model` menu (tested on Claude Code 2.1.358). Only a literal `0` in the process environment
+`/model` menu. Claude Code decides when to show a search box. In 2.1.358, you can use the arrow
+keys on short lists and search long lists. Only a literal `0` in the process environment
 disables Claude's native discovery. Run `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 magpie_claude`
 to opt out for one launch. Startup model selection stays the same.
 All three Magpie launchers add the configured host to `NO_PROXY` and `no_proxy` for that launch, preserving
 existing exemptions and proxy settings.
 Codex uses Responses under `/v1` and loads `/v1/codex/models` natively for `/model`.
-The image tool retains its actor header. For authenticated connections Codex reads
-`MAGPIE_API_KEY` via `env_key`. On macOS, ChatGPT inherits the key from the environment of
-`open`. Passing just the variable name to `--env` would clear it.
+The image tool retains its actor header. For authenticated connections, the CLI reads
+`MAGPIE_API_KEY`. The App's `env_key` is `MAGPIE_API_KEY_<sha256>`, where the digest uses only
+the public gateway root URL without a trailing slash. Each launch supplies only that gateway's
+variable, so a process that reads another gateway's config cannot send its own key there.
+On macOS, ChatGPT inherits the variable from `open`. Passing just its name to `--env` would clear it.
 The key stays out of launcher arguments, logs, TOML and the parent shell.
-When changing gateways or keys, quit the ChatGPT desktop instance launched by `magpie_codex_app`
-and relaunch it to load the new settings. Leave the Magpie gateway running.
+Before switching gateways or keys, quit the ChatGPT desktop instance launched by `magpie_codex_app`.
+Update `endpoints.json` and relaunch the instance. Leave the Magpie gateway running.
 All models share provider `magpie`. CLI sessions use `~/.codex`. All Magpie App models share
 `~/.codex-agent/app-data/magpie/home`, separate from the CLI and Business.
 
