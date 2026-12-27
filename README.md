@@ -151,6 +151,8 @@ Existing private connection JSON, Codex login and unrelated Codex settings are p
 
 `override` takes precedence over `default`. Neither layer implies a billing type.
 
+[Magpie](#interactive-magpie) uses a single private URL/key pair for all three launchers and has no factory connection. The runtime-specific rules below apply to the other providers.
+
 `~/.config/agent-tools/endpoints.json` now owns the upstream URL, model ID and API key for each provider/runtime. Keep it private with mode `600`. The installer creates it only when absent; sync never creates or changes it. Project defaults in `config/endpoints.example.json` contain no cloud credentials and are deployed separately. Existing default URLs and model choices remain the initial values; the examples below do not select a new gateway automatically.
 
 - `default`: your baseline connections, in a required object for existing files. As in `override`, unrecognized provider/runtime names are ignored (skipped); each recognized runtime must contain exactly `base_url`, `upstream_model` and `api_key`, and is validated strictly.
@@ -442,10 +444,35 @@ are created. The token is never printed or embedded in the prompt.
 
 ### Interactive Magpie
 
-Start Magpie separately at `http://127.0.0.1:3425`. Use a Codex version with provider
+Start Magpie on this machine or another device. On the client, merge this example into
+`~/.config/agent-tools/endpoints.json` (owned by you, mode `600`). Keep your other providers.
+For LAN access enable the gateway on the server and issue a dedicated Gateway Key for this client.
+Replace the example host and key. Prefer HTTPS because plain HTTP exposes the Bearer token on the network.
+
+```json
+{
+  "default": {
+    "magpie": {
+      "base_url": "http://192.168.1.20:3425",
+      "api_key": "REPLACE_WITH_CLIENT_GATEWAY_KEY"
+    }
+  }
+}
+```
+
+`magpie_claude`, `magpie_codex` and `magpie_codex_app` share exactly these two fields.
+Use an HTTP(S) root URL without credentials, path, query or fragment. Supply the raw key
+(visible ASCII without spaces) instead of a `Bearer` prefix or an upstream provider key.
+For a local gateway that accepts unauthenticated requests, explicitly set
+`"magpie": {"base_url": "http://127.0.0.1:3425", "api_key": ""}`. Only loopback addresses
+and `localhost` allow an empty key. A complete `override.magpie` replaces both fields for all
+three launchers. Remove that object to restore `default.magpie`. Invalid or missing connections
+stop startup before discovery. No environment, factory or implicit localhost fallback applies.
+
+Use a Codex version with provider
 `model_catalog_url` support (0.180.0 or compatible). For an existing checkout, run
 `./scripts/sync-agent-tools.sh` and `./scripts/sync-codex-agent.sh`, then `source ~/.zshrc`.
-The installer already includes both steps. Magpie needs no provider keys, shim or App login.
+The installer already includes both steps. Magpie needs no shim or App login.
 These launchers are interactive only. Runner provider lists and skills stay unchanged.
 
 ```zsh
@@ -468,18 +495,34 @@ Codex can save TUI preferences, the last model and reasoning effort in `~/.codex
 The launcher leaves that file intact and supplies the default with `--model` when needed.
 The App starts without the CLI's reasoning default. Relaunching refreshes the provider and startup
 model, keeps the App's saved reasoning effort and other preferences, and clears stale catalog overrides.
+Before replacing the App config, the launcher checks the full Magpie provider against the shared
+template and the current route. If stale route or catalog settings remain, startup stops
+and the original file stays intact.
 
-Claude uses its own `/v1/models` list and the gateway root. For this launch only, `magpie_claude`
-disables any user or project `apiKeyHelper` and overrides saved credentials, custom headers and cloud
-switches with local settings and the public `magpie-claude` marker. It reserves `--settings` for these
-overrides and leaves your settings files unchanged.
+Discovery sends the Gateway Key as a Bearer token. If any model ID or slug contains the
+configured nonempty key, all three launchers reject the list without printing the ID or key.
+Claude uses the gateway root and `/v1/models`. The launcher supplies the token only in the
+child's `ANTHROPIC_AUTH_TOKEN`
+(`magpie-claude` is a public marker for keyless loopback). Use Claude Code with
+`CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` support to keep saved credentials from replacing it.
+The launcher reserves `--settings` to disable `apiKeyHelper`, custom headers and other provider
+switches for this launch. User and project settings remain enabled.
 Only `magpie_claude` defaults `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` to `1` for the native
-searchable `/model` menu (tested on Claude Code 2.1.358). Only a literal `0` in the process environment
+`/model` menu. Claude Code decides when to show a search box. In 2.1.358, you can use the arrow
+keys on short lists and search long lists. Only a literal `0` in the process environment
 disables Claude's native discovery. Run `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 magpie_claude`
 to opt out for one launch. Startup model selection stays the same.
-All three Magpie launchers add `127.0.0.1` to `NO_PROXY` and `no_proxy` for that launch, preserving
+All three Magpie launchers add the configured host to `NO_PROXY` and `no_proxy` for that launch, preserving
 existing exemptions and proxy settings.
 Codex uses Responses under `/v1` and loads `/v1/codex/models` natively for `/model`.
+The image tool retains its actor header. For authenticated connections, the CLI reads
+`MAGPIE_API_KEY`. The App's `env_key` is `MAGPIE_API_KEY_<sha256>`, where the digest uses only
+the public gateway root URL without a trailing slash. Each launch supplies only that gateway's
+variable, so a process that reads another gateway's config cannot send its own key there.
+On macOS, ChatGPT inherits the variable from `open`. Passing just its name to `--env` would clear it.
+The key stays out of launcher arguments, logs, TOML and the parent shell.
+Before switching gateways or keys, quit the ChatGPT desktop instance launched by `magpie_codex_app`.
+Update `endpoints.json` and relaunch the instance. Leave the Magpie gateway running.
 All models share provider `magpie`. CLI sessions use `~/.codex`. All Magpie App models share
 `~/.codex-agent/app-data/magpie/home`, separate from the CLI and Business.
 
@@ -704,7 +747,7 @@ Sourcing alone does not remove old functions. Reopen Agent sessions to load upda
 | `minimax-flash` | `MiniMax-M3.1-Flash` | api.minimax.cn | 8798 | authored compatibility catalog |
 | `qwen-flash` | `qwen3.8-flash` | dashscope.aliyuncs.com | 8799 | + patched official catalog + message-id prefix fix |
 | `hy-flash` | `hy4-flash` | tokenhub.tencentmaas.com | 8800 | authored compatibility catalog |
-| `magpie` | Selected at launch | Local Magpie (127.0.0.1:3425) | none | interactive only, native catalog, no shim |
+| `magpie` | Selected at launch | Private Magpie gateway | none | interactive only, native catalog, no shim |
 | `magnitude` | Selected at launch | Magnitude (default 127.0.0.1:10100) | none | patched catalog, runs unsandboxed, no shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, high effort |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI (ChatGPT login) | none | no shim, subscription-backed, xhigh effort |
@@ -721,7 +764,7 @@ All fourteen managed cloud routes (`ds-flash`, `glm`, `glm-flash`, `kimi`, `kimi
 
 The compatibility flags `agent_message_fix`, `native_agent_request_flatten`, and `native_agent_response_restore` are route-level only and default to off: enable them explicitly in each route; file-level defaults do not apply. Existing legacy flags retain their historical inheritance. Kimi and Kimi Flash enable both namespace flags for their advertised `multi_agent_v1` / `collaboration` groups; MiMo Flash enables response restoration only. The request-local map restores only missing/null namespaces on advertised native function calls, preserving their arguments and IDs. Unrelated MCP/Code Mode groups and history remain intact. Active mapped Responses require identity response encoding and SSE or JSON; SSE is relayed incrementally with an 8 MiB per-event limit (also the nonstream JSON limit). Guardian requests explicitly bypass both stages. For both Kimi routes, request flattening and mapping use only top-level `tools` native descriptors. MiMo Flash's response-only map reads native descriptors from the current request's top-level `tools` and immediate `input[type=additional_tools].tools` containers, preserving the complete request bytes.
 
-Cloud credentials come from the private connection JSON and are added by the shim. `magpie` and `magnitude` need none; the seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and Business uses a separate login under `~/.codex-agent/business/` with private copies for the xhigh and max apps.
+Cloud credentials come from the private connection JSON and are added by the shim. Magpie uses its own client Gateway Key outside loopback. Magnitude needs no Codex key. The seven OpenAI profiles across three upstream models share the shared home's `auth.json`, and Business uses a separate login under `~/.codex-agent/business/` with private copies for the xhigh and max apps.
 
 Set up or update the profiles:
 
@@ -733,8 +776,13 @@ Set up or update the profiles:
 ~/.codex-agent/bin/codex-auto-review-shim-service install
 ```
 
-After restoring the agent environment on another Mac, run `install` again. It discovers that machine's Python 3.11+
-interpreter, rewrites the launchd plist, and reloads an existing service. `restart` only restarts the current plist.
+**Existing services need one extra `install` after sync** to use the name **Codex 第三方模型代理**
+in macOS Background App Activity. Sync installs the wrapper at `~/.codex-agent/launchd/Codex 第三方模型代理`
+and restarts a loaded service with its current plist. Neither sync nor `restart` rewrites the plist.
+
+Run the `install` command above again after restoring the agent environment on another Mac. It discovers
+that machine's Python 3.11+ interpreter, writes the wrapper, absolute interpreter path and shim path
+as separate launchd arguments, and reloads the service.
 Run `./scripts/sync-codex-agent.sh` from an updated checkout to deploy the service, connection helper and default resources. Missing connection files use credential-free project defaults; initialize and fill cloud keys before launching. Existing custom files are preserved.
 
 The tracked templates write machine paths as `@HOME@`; the sync script substitutes your home directory on
@@ -1042,6 +1090,8 @@ codex-agent/
   bin/
     codex-auto-review-shim
     codex-auto-review-shim-service
+  launchd/
+    Codex 第三方模型代理
   shim-routes.json
 install.sh
 config/

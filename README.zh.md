@@ -142,6 +142,8 @@ bash install-code-is-cheap.sh
 
 `override` 的优先级高于 `default`。这两个配置层级均不代表计费方式。
 
+[Magpie](#magpie-交互启动) 的三个入口共用一组私有地址和密钥，没有工厂连接。下列按 runtime 配置的规则适用于其他 provider。
+
 `~/.config/agent-tools/endpoints.json` 统一保存每个 provider/runtime 的上游 URL、模型 ID 和 API key，权限必须为 `600`。安装器仅在文件不存在时创建；sync 不创建或修改用户文件。`config/endpoints.example.json` 是单独部署的程序默认资源，不含云端凭据。初始 URL 和模型选择保持当前值；以下示例不会自动选择新云商。
 
 - `default`：你的基线连接，已有文件必须包含此对象。与 `override` 一致，未识别的 provider/runtime 名称会被忽略（跳过）；每个被识别的 runtime 必须恰好包含 `base_url`、`upstream_model`、`api_key`，并严格校验。
@@ -416,10 +418,34 @@ token 不打印，也不写入 prompt。
 
 ### Magpie 交互启动
 
-先自行启动本机 Magpie，地址为 `http://127.0.0.1:3425`。Codex 需支持 provider 的
+在本机或另一台设备上启动 Magpie。将下例合并到客户端的 `~/.config/agent-tools/endpoints.json`
+（当前用户拥有、权限为 `600`），保留其他 provider。局域网连接需在服务端开启网关访问，
+并为此客户端单独签发 Gateway Key。请替换示例地址和密钥。HTTP 会在网络上明文传输 Bearer 令牌，建议优先使用 HTTPS。
+
+```json
+{
+  "default": {
+    "magpie": {
+      "base_url": "http://192.168.1.20:3425",
+      "api_key": "REPLACE_WITH_CLIENT_GATEWAY_KEY"
+    }
+  }
+}
+```
+
+`magpie_claude`、`magpie_codex` 和 `magpie_codex_app` 只共用这两个字段。
+`base_url` 填 HTTP(S) 根地址，不能带凭据、路径、查询参数或片段。
+`api_key` 填 Gateway Key 原文（可见 ASCII 字符，不含空格），不要添加 `Bearer` 前缀或填入上游供应商密钥。
+若本机网关允许免认证，请显式配置
+`"magpie": {"base_url": "http://127.0.0.1:3425", "api_key": ""}`。
+仅回环地址和 `localhost` 可用空密钥。完整的 `override.magpie` 会为三个入口整组替换地址和密钥，
+删除该对象即可恢复 `default.magpie`。配置缺失或无效时，启动器在模型发现前报错退出，
+不会从环境变量或工厂配置补齐，也不会自动连接本机。
+
+Codex 需支持 provider 的
 `model_catalog_url`（0.180.0 或兼容版本）。已有安装请在仓库依次运行
 `./scripts/sync-agent-tools.sh`、`./scripts/sync-codex-agent.sh`，再执行 `source ~/.zshrc`。
-首次安装已包含两项同步。Magpie 无需配置供应商密钥、shim 或 App 登录。
+首次安装已包含两项同步。Magpie 无需 shim 或 App 登录。
 仅提供交互启动命令，runner 的 provider 列表和技能保持不变。
 
 ```zsh
@@ -440,16 +466,28 @@ Codex 恢复会话时若未指定模型，会使用上述启动器默认值。�
 Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.codex/magpie.config.toml`。
 启动器保留该文件，按需用 `--model` 传入默认模型。App 首次启动时不继承 CLI 的默认推理强度。
 再次启动时更新 provider 和启动模型，保留 App 自己保存的推理强度和其他偏好，并清除过时的模型目录覆盖设置。
+替换 App 配置前，启动器会根据共享模板和本次路由核对完整的 Magpie provider。
+如果仍有旧路由或目录覆盖设置残留，启动器会报错退出，原文件保持不变。
 
-Claude 使用网关根地址和自己的 `/v1/models` 列表。`magpie_claude` 保留 `--settings` 参数，
-仅在本次启动中禁用用户或项目设置中的 `apiKeyHelper`，并用本地配置和公开标记 `magpie-claude`
-覆盖已保存的凭据、自定义请求头和云服务开关，不改写设置文件。
-仅 `magpie_claude` 默认将 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 设为 `1`，启用原生可搜索的
-`/model` 菜单（已在 Claude Code 2.1.358 上测试）。只有进程环境变量的值恰好为 `0` 时才会关闭 Claude 的原生模型发现。
+模型发现请求使用 Gateway Key 进行 Bearer 认证。如果任一模型 ID 或 slug 包含已配置的完整非空密钥，
+三个启动器都会拒绝该列表，错误信息不会显示模型名或密钥。Claude 使用网关根地址和自己的 `/v1/models` 列表。
+启动器仅通过子进程的 `ANTHROPIC_AUTH_TOKEN` 传入令牌（无密钥回环连接使用公开标记 `magpie-claude`）。
+请使用支持 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` 的 Claude Code，避免已保存的凭据覆盖该令牌。
+启动器保留 `--settings` 参数，仅在本次启动中禁用 `apiKeyHelper`、自定义请求头和其他云服务开关，
+保留用户和项目设置。
+仅 `magpie_claude` 默认将 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 设为 `1`，启用原生 `/model` 菜单。
+Claude Code 客户端决定是否显示搜索框。实测 2.1.358 中，短列表可用方向键选择，长列表可搜索。
+只有进程环境变量的值恰好为 `0` 时才会关闭 Claude 的原生模型发现。
 运行 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=0 magpie_claude` 可仅对本次启动关闭该功能，
 启动时的模型选择规则保持不变。
-三个 Magpie 启动器都只在本次启动中将 `127.0.0.1` 加入 `NO_PROXY` 和 `no_proxy`，保留已有的代理例外和代理设置。
+三个 Magpie 启动器都只在本次启动中将配置的主机加入 `NO_PROXY` 和 `no_proxy`，保留已有的代理例外和代理设置。
 Codex 通过 `/v1` 调用 Responses，原生加载 `/v1/codex/models`，可用 `/model` 切换模型。
+图像工具保留 actor 请求头。需要认证时，CLI 读取 `MAGPIE_API_KEY`。
+App 的 `env_key` 为 `MAGPIE_API_KEY_<sha256>`，摘要仅由去掉末尾斜杠的公开网关根地址计算。
+每次启动只传入当前网关的凭据变量，即使进程稍后读到另一网关的配置，也不会把自己的密钥发给对方。
+在 macOS 上，ChatGPT 从 `open` 的进程环境继承该变量。给 `--env` 只传变量名会清空该变量。
+密钥不会写入启动参数、日志、TOML 或父 shell。
+切换网关或密钥前，请先退出由 `magpie_codex_app` 启动的 ChatGPT 桌面实例，更新 `endpoints.json` 后再重新启动该实例。Magpie 网关保持运行即可。
 所有模型共用 `magpie` provider。
 CLI 共用 `~/.codex`。所有 Magpie App 模型共用 `~/.codex-agent/app-data/magpie/home`，
 与 CLI 和 Business 各自独立。
@@ -653,7 +691,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 | `minimax-flash` | `MiniMax-M3.1-Flash` | api.minimax.cn | 8798 | 仓库编写的兼容目录 |
 | `qwen-flash` | `qwen3.8-flash` | dashscope.aliyuncs.com | 8799 | + 官方目录补丁 + message-id 前缀修正 |
 | `hy-flash` | `hy4-flash` | tokenhub.tencentmaas.com | 8800 | 仓库编写的兼容目录 |
-| `magpie` | 启动时选择 | 本机 Magpie（127.0.0.1:3425） | 无 | 仅交互启动，原生模型目录，不走 shim |
+| `magpie` | 启动时选择 | 私有 Magpie 网关 | 无 | 仅交互启动，原生模型目录，不走 shim |
 | `magnitude` | 启动时动态选择 | Magnitude（默认 127.0.0.1:10100） | 无 | 目录补丁、不走沙箱或 shim |
 | `gpt-6-astra` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，high 推理 |
 | `gpt-6-astra-x` | `gpt-6.3-astra` | OpenAI（ChatGPT 登录） | 无 | 不走 shim，订阅制，xhigh 推理 |
@@ -670,7 +708,7 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 
 兼容开关 `agent_message_fix`、`native_agent_request_flatten` 与 `native_agent_response_restore` 仅在 route 级生效且默认关闭，必须在各路由中显式启用，不继承文件顶层默认值；已有 legacy flags 保持历史继承惯例。Kimi 和 Kimi Flash 均启用两个 namespace 开关，仅针对实际广告的 `multi_agent_v1` / `collaboration`；MiMo Flash 仅启用响应恢复。映射限于当前请求，只给已广告原生函数调用补回缺失或 null 的 namespace，保留参数和 ID；其他 MCP/Code Mode 组与历史保持原样。存在有效映射的 Responses 成功响应要求 identity 编码及 SSE/JSON；SSE 逐事件转发，单事件与非流式 JSON 均限 8 MiB。Guardian 明确绕过两阶段。两条 Kimi 路由的请求 flatten 与映射仅使用顶层 `tools` 原生描述符。MiMo Flash 的 response-only 映射可读取当前请求顶层 `tools` 及直接位于 `input[type=additional_tools].tools` 容器中的原生描述符，完整请求字节保持不变。
 
-云端凭据来自私有连接 JSON，由 shim 添加；`magpie` 和 `magnitude` 不需要 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，Business 使用 `~/.codex-agent/business/` 下的独立登录，xhigh 和 max 的 App 各自维护登录副本。
+云端凭据来自私有连接 JSON，由 shim 添加；Magpie 非回环连接使用客户端独立的 Gateway Key，Magnitude 的 Codex 连接无需 key。七个 OpenAI profile 对应三个上游模型，共享 home 的 `auth.json`，Business 使用 `~/.codex-agent/business/` 下的独立登录，xhigh 和 max 的 App 各自维护登录副本。
 
 安装或更新：
 
@@ -682,8 +720,12 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 ~/.codex-agent/bin/codex-auto-review-shim-service install
 ```
 
-把 Agent 环境恢复到另一台 Mac 后，再运行一次 `install`。它会查找目标机器上的 Python 3.11+，重写
-launchd plist，并重新加载已有服务。`restart` 只重启现有 plist，不会更新 Python 路径。
+**已安装的服务需要在同步后额外执行一次上面的 `install` 命令**，才能在 macOS「后台 App 活动」中使用名称「Codex 第三方模型代理」。
+同步脚本将启动脚本安装到 `~/.codex-agent/launchd/Codex 第三方模型代理`，并按现有 plist 重启已加载的服务。
+同步和 `restart` 都不会改写 plist。
+
+把 Agent 环境恢复到另一台 Mac 后，也要再次运行 `install`。它会查找目标机器上的 Python 3.11+，
+将启动脚本路径、Python 绝对路径和 shim 路径作为三个独立参数写入 launchd plist，并重新加载服务。
 从更新后的仓库执行 `./scripts/sync-codex-agent.sh`，部署服务、连接 helper 和默认资源。缺少连接文件时使用不含云端凭据的项目默认值，启动前需初始化并填写云端 key。已有自定义文件保持原样。
 
 仓库模板中的本机路径写作 `@HOME@`，由同步脚本在安装时替换为实际 home（Codex 只接受绝对路径）。
@@ -972,6 +1014,8 @@ codex-agent/
   bin/
     codex-auto-review-shim
     codex-auto-review-shim-service
+  launchd/
+    Codex 第三方模型代理
   shim-routes.json
 install.sh
 config/

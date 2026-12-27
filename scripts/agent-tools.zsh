@@ -113,7 +113,7 @@ _claude_agent_launch() (
       --) claude_args+=("$@"); break ;;
       --settings|--settings=*)
         if [[ "$agent_id" == magpie ]]; then
-          print -u2 -- "magpie_claude manages --settings for local credential isolation"
+          print -u2 -- "magpie_claude manages --settings for credential isolation"
           return 2
         fi
         claude_args+=("$1"); shift ;;
@@ -129,8 +129,7 @@ _claude_agent_launch() (
   if [[ "$set_title" == true && -n "${TMUX:-}" ]] && command -v tmux >/dev/null 2>&1; then
     tmux select-pane -T "$title" >/dev/null 2>&1 || true
   fi
-  # Private credentials stay in the child environment. Magpie's settings
-  # carry only a public marker to override any saved Claude credentials.
+  # Private credentials stay in the child environment.
   local -a helper_args=()
   if [[ "$agent_id" == magpie && "${claude_args[1]:-}" == (--help|-h|--version|-v) ]]; then
     command claude "${claude_args[@]}"
@@ -309,14 +308,6 @@ _codex_agent_require_home() {
   _codex_agent_require_shim "$agent_id" || return 1
 }
 
-# Run only inside a Magpie launcher subshell. Some clients prefer lowercase.
-_magpie_codex_no_proxy() {
-  local upper="${NO_PROXY:-${no_proxy:-}}" lower="${no_proxy:-${NO_PROXY:-}}"
-  [[ "$upper" == '*' || ",$upper," == *,127.0.0.1,* ]] || upper="${upper:+$upper,}127.0.0.1"
-  [[ "$lower" == '*' || ",$lower," == *,127.0.0.1,* ]] || lower="${lower:+$lower,}127.0.0.1"
-  export NO_PROXY="$upper" no_proxy="$lower"
-}
-
 _codex_agent_app() (
   emulate -L zsh
   unsetopt xtrace verbose
@@ -333,6 +324,7 @@ _codex_agent_app() (
     local -a paths=()
     while (( $# )); do
       case "$1" in
+        -h|--help) print -r -- "Usage: magpie_codex_app [-m MODEL] [workspace]"; return 0 ;;
         -m|--model|-m=*|--model=*)
           [[ -z "$magpie_model" ]] || { print -u2 -- "Specify one Magpie model"; return 2; }
           if [[ "$1" == *=* ]]; then
@@ -380,11 +372,7 @@ _codex_agent_app() (
   workspace_url="$(jq -rn --arg path "$workspace" '"codex://threads/new?path=\($path | @uri)"')" || return 1
 
   local magnitude_options
-  if [[ "$agent_id" == magpie ]]; then
-    local helper
-    helper="$(_agent_tools_connection_helper)" || return 1
-    magpie_model="$(CODEX_HOME="$codex_home" python3 "$helper" --magpie-codex app --magpie-model="$magpie_model")" || return 1
-  elif [[ "$agent_id" == magnitude ]]; then
+  if [[ "$agent_id" == magnitude ]]; then
     local helper digest
     helper="$(_agent_tools_connection_helper)" || return 1
     magnitude_options="$(CODEX_HOME="$codex_home" python3 "$helper" --magnitude-codex-options)" || return 1
@@ -435,14 +423,12 @@ sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")
         return 1
       fi
       mkdir -p "$app_home" || return 1
-      local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
-      if [[ "$agent_id" == magnitude ]]; then
-        compose_args+=(--magnitude-options "$magnitude_options")
-      elif [[ "$agent_id" == magpie ]]; then
-        compose_args+=(--magpie-model "$magpie_model")
-      fi
-      compose-codex-app-config.py "${compose_args[@]}" || return 1
       if [[ "$agent_id" != magpie ]]; then
+        local -a compose_args=(--base "$HOME/.codex/config.toml" --card "$HOME/.codex/$agent_id.config.toml" --out "$app_home/config.toml")
+        if [[ "$agent_id" == magnitude ]]; then
+          compose_args+=(--magnitude-options "$magnitude_options")
+        fi
+        compose-codex-app-config.py "${compose_args[@]}" || return 1
         [[ -f "$app_home/auth.json" ]] || cp -p "$HOME/.codex/auth.json" "$app_home/auth.json" 2>/dev/null || true
       fi
     fi
@@ -453,17 +439,17 @@ sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")
     --env "CODEX_HOME=$codex_home"
     --env "CODEX_SQLITE_HOME=$codex_home"
     --env "CODEX_ELECTRON_USER_DATA_PATH=$user_data"
-  )
-  if [[ "$agent_id" == magpie ]]; then
-    _magpie_codex_no_proxy || return 1
-    open_args+=(--env "NO_PROXY=$NO_PROXY" --env "no_proxy=$no_proxy")
-  fi
-  open_args+=(
     -a /Applications/ChatGPT.app
     "$workspace_url"
     --args "--user-data-dir=$user_data"
   )
 
+  if [[ "$agent_id" == magpie ]]; then
+    local helper
+    helper="$(_agent_tools_connection_helper)" || return 1
+    CODEX_HOME="$HOME/.codex" exec python3 "$helper" --magpie-codex app --magpie-model="$magpie_model" \
+      --magpie-app-home "$codex_home" -- /usr/bin/open "${open_args[@]}"
+  fi
   /usr/bin/open "${open_args[@]}"
 )
 
@@ -537,9 +523,8 @@ _codex_agent_launch() (
   fi
 
   local -a overrides=()
+  local mode=new
   if [[ "$agent_id" == magpie ]]; then
-    _magpie_codex_no_proxy || return 1
-    local mode=new magpie_model
     for arg in "${codex_args[@]}"; do
       case "$arg" in
         --) break ;;
@@ -547,11 +532,6 @@ _codex_agent_launch() (
         -m*|--model|--model=*) mode=native ;;
       esac
     done
-    if [[ "$mode" != help ]]; then
-      helper="$(_agent_tools_connection_helper)" || return 1
-      magpie_model="$(CODEX_HOME="$codex_home" python3 "$helper" --magpie-codex "$mode")" || return 1
-      [[ -z "$magpie_model" ]] || overrides+=(--model "$magpie_model")
-    fi
   elif [[ "$agent_id" == magnitude ]]; then
     local magnitude_options option
     helper="$(_agent_tools_connection_helper)" || return 1
@@ -573,7 +553,10 @@ _codex_agent_launch() (
   esac
 
   [[ "$full_access" == true ]] && codex_args=(--dangerously-bypass-approvals-and-sandbox "${codex_args[@]}")
-  if [[ -n "${AGENT_RUN_ERROR_FD:-}" ]]; then
+  if [[ "$agent_id" == magpie && "$mode" != help ]]; then
+    helper="$(_agent_tools_connection_helper)" || return 1
+    CODEX_HOME="$codex_home" CODEX_SQLITE_HOME="$codex_home" exec python3 "$helper" --magpie-codex "$mode" -- "${codex_args[@]}"
+  elif [[ -n "${AGENT_RUN_ERROR_FD:-}" ]]; then
     helper="$(_agent_tools_connection_helper)" || return 1
     CODEX_HOME="$codex_home" CODEX_SQLITE_HOME="$codex_home" exec python3 "$helper" --exec-native -- codex "${codex_args[@]}"
   else

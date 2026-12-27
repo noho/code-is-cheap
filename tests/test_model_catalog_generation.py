@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -633,15 +634,68 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
                 self.assert_conversion_current()
                 for name in settings: self.env.pop(name)
 
+    def manual_launcher(self, target):
+        prototype = target / 'bin' / 'Codex 第三方模型代理'
+        prototype.parent.mkdir(parents=True, exist_ok=True)
+        prototype.write_text('#!/bin/sh\nexit 77\n')
+        prototype.chmod(0o755)
+        label = 'com.leo.codex-auto-review-shim'
+        plist = self.root / 'home/Library/LaunchAgents' / f'{label}.plist'
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        original = plistlib.dumps({'Label': label, 'ProgramArguments': [str(prototype)]})
+        plist.write_bytes(original)
+        return prototype, plist, original
+
+    def test_unsafe_launchd_destination_fails_before_sync(self):
+        for layout in ('launchd-to-bin', 'bin-to-launchd', 'linked-dir', 'linked-wrapper', 'hardlink'):
+            with self.subTest(layout=layout):
+                target = self.home.parent / layout
+                self.env.update(TEST_SERVICE_LOADED='1', CODEX_AGENT_TARGET=str(target))
+                launchd = target / 'launchd'
+                if layout == 'bin-to-launchd':
+                    launchd.mkdir(parents=True)
+                    (target / 'bin').symlink_to('launchd', target_is_directory=True)
+                prototype, plist, original = self.manual_launcher(target)
+                wrapper = launchd / prototype.name
+                if layout == 'launchd-to-bin':
+                    launchd.symlink_to('bin', target_is_directory=True)
+                elif layout == 'linked-dir':
+                    (target / 'other').mkdir()
+                    launchd.symlink_to('other', target_is_directory=True)
+                elif layout == 'linked-wrapper':
+                    launchd.mkdir()
+                    wrapper.symlink_to('missing')
+                elif layout == 'hardlink':
+                    launchd.mkdir()
+                    wrapper.hardlink_to(prototype)
+
+                done = self.run_sync()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn('unsafe launchd wrapper destination', done.stderr)
+                self.assertEqual(prototype.read_bytes(), b'#!/bin/sh\nexit 77\n')
+                self.assertEqual(plist.read_bytes(), original)
+                self.assertFalse((target / 'bin/codex-auto-review-shim').exists())
+                self.assertFalse((self.root / 'launchctl').exists())
+                self.assert_restored()
+
     def test_loaded_service_restart_uses_custom_target_and_shared_home(self):
         target=self.root/'custom agent target'
         shared=self.root/'custom shared home'
         self.env.update(TEST_SERVICE_LOADED='1', CODEX_AGENT_TARGET=str(target), CODEX_SHARED_HOME=str(shared))
+        prototype, plist, original = self.manual_launcher(target)
+        name = prototype.name
+        wrapper = target / 'launchd' / name
+        wrapper.parent.mkdir()
+        wrapper.write_text('#!/bin/sh\nexit 1\n')
         # The normal HOME destination deliberately has no route file.
         done=self.run_sync()
         self.assertEqual(done.returncode,0,done.stderr)
         self.assertIn(f'Synced codex-agent cards to {shared}',done.stdout)
         self.assertTrue((target/'shim-routes.json').is_file())
+        self.assertEqual(wrapper.read_bytes(), (self.repo / 'codex-agent/launchd' / name).read_bytes())
+        self.assertEqual(wrapper.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(prototype.read_text(), '#!/bin/sh\nexit 77\n')
+        self.assertEqual(plist.read_bytes(), original)
         self.assertFalse((self.root/'home/.codex-agent/shim-routes.json').exists())
         self.assert_loaded_service_actions()
 
