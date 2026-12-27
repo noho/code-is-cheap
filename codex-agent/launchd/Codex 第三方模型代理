@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "$#" -eq 0 ]; then
+    echo "Usage: $0 <python> <shim>" >&2
+    exit 2
+fi
+exec "$@"

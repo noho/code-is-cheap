@@ -7,6 +7,7 @@ set -euo pipefail
 #                                           installed as ~/.codex/<id>.config.toml
 #   codex-agent/bin/codex-auto-review-shim       自动审批反代（guardian 模型名改写）
 #   codex-agent/bin/codex-auto-review-shim-service   launchd 管理脚本
+#   codex-agent/launchd/Codex 第三方模型代理     macOS 后台 App 活动显示名称
 #   codex-agent/shim-routes.json                 反代路由表
 #   model-catalogs/<id>.json                     由 scripts/patch-codex-model-catalog.py 现场生成
 #
@@ -167,12 +168,15 @@ fi
 recovery_active=false
 
 # --- shim + launcher scripts ------------------------------------------------
-mkdir -p "$target_root/bin"
+mkdir -p "$target_root/bin" "$target_root/launchd"
 for src in "$repo_root"/codex-agent/bin/*; do
   [[ -f "$src" ]] || continue
   install -m 755 "$src" "$target_root/bin/$(basename "$src")"
   echo "synced bin: $(basename "$src")"
 done
+wrapper="Codex 第三方模型代理"
+install -m 755 "$repo_root/codex-agent/launchd/$wrapper" "$target_root/launchd/$wrapper"
+echo "synced launchd: $wrapper"
 
 # --- shim routes ------------------------------------------------------------
 install -m 644 "$repo_root/scripts/magnitude_discovery.py" "$target_root/bin/magnitude_discovery.py"

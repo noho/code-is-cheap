@@ -16,6 +16,7 @@ setopt no_unset pipe_fail
 
 readonly LABEL="com.leo.codex-auto-review-shim"
 readonly AGENT_ROOT="${CODEX_AGENT_TARGET:-$HOME/.codex-agent}"
+readonly WRAPPER="$AGENT_ROOT/launchd/Codex 第三方模型代理"
 readonly SHIM="$AGENT_ROOT/bin/codex-auto-review-shim"
 readonly ROUTES="$AGENT_ROOT/shim-routes.json"
 readonly LOG="$AGENT_ROOT/shim.log"
@@ -46,14 +47,14 @@ print(os.path.abspath(sys.executable))
 
 plist_body() {
   local python="$1"
-  "$python" -I -S - "$LABEL" "$python" "$SHIM" "$ROUTES" "$LOG" <<'PY'
+  "$python" -I -S - "$LABEL" "$WRAPPER" "$python" "$SHIM" "$ROUTES" "$LOG" <<'PY'
 import plistlib
 import sys
 
-_, label, python, shim, routes, log = sys.argv
+_, label, wrapper, python, shim, routes, log = sys.argv
 plistlib.dump({
     "Label": label,
-    "ProgramArguments": [python, shim],
+    "ProgramArguments": [wrapper, python, shim],
     "EnvironmentVariables": {"SHIM_ROUTES": routes},
     "RunAtLoad": True,
     "KeepAlive": True,
@@ -170,7 +171,8 @@ rollback_install() {
 cmd_install() {
   local python port_lines candidate previous_plist="" was_loaded=false
   local -a ports
-  [[ -x "$SHIM"   ]] || die "找不到或不可执行：$SHIM"
+  [[ -f "$WRAPPER" && -x "$WRAPPER" ]] || die "找不到或不可执行：$WRAPPER"
+  [[ -f "$SHIM" && -x "$SHIM" ]] || die "找不到或不可执行：$SHIM"
   [[ -f "$ROUTES" ]] || die "找不到路由文件：$ROUTES"
   python="$(resolve_python)" || die "找不到可用的 Python 3.11+（请先安装并确保 python3 在 PATH 中）"
   port_lines="$(route_ports "$python")" || die "路由文件中的端口无效：$ROUTES"

@@ -720,8 +720,12 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 ~/.codex-agent/bin/codex-auto-review-shim-service install
 ```
 
-把 Agent 环境恢复到另一台 Mac 后，再运行一次 `install`。它会查找目标机器上的 Python 3.11+，重写
-launchd plist，并重新加载已有服务。`restart` 只重启现有 plist，不会更新 Python 路径。
+**已安装的服务需要在同步后额外执行一次上面的 `install` 命令**，才能在 macOS「后台 App 活动」中使用名称「Codex 第三方模型代理」。
+同步脚本将启动脚本安装到 `~/.codex-agent/launchd/Codex 第三方模型代理`，并按现有 plist 重启已加载的服务。
+同步和 `restart` 都不会改写 plist。
+
+把 Agent 环境恢复到另一台 Mac 后，也要再次运行 `install`。它会查找目标机器上的 Python 3.11+，
+将启动脚本路径、Python 绝对路径和 shim 路径作为三个独立参数写入 launchd plist，并重新加载服务。
 从更新后的仓库执行 `./scripts/sync-codex-agent.sh`，部署服务、连接 helper 和默认资源。缺少连接文件时使用不含云端凭据的项目默认值，启动前需初始化并填写云端 key。已有自定义文件保持原样。
 
 仓库模板中的本机路径写作 `@HOME@`，由同步脚本在安装时替换为实际 home（Codex 只接受绝对路径）。
@@ -1010,6 +1014,8 @@ codex-agent/
   bin/
     codex-auto-review-shim
     codex-auto-review-shim-service
+  launchd/
+    Codex 第三方模型代理
   shim-routes.json
 install.sh
 config/

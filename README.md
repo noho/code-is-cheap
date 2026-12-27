@@ -776,8 +776,13 @@ Set up or update the profiles:
 ~/.codex-agent/bin/codex-auto-review-shim-service install
 ```
 
-After restoring the agent environment on another Mac, run `install` again. It discovers that machine's Python 3.11+
-interpreter, rewrites the launchd plist, and reloads an existing service. `restart` only restarts the current plist.
+**Existing services need one extra `install` after sync** to use the name **Codex 第三方模型代理**
+in macOS Background App Activity. Sync installs the wrapper at `~/.codex-agent/launchd/Codex 第三方模型代理`
+and restarts a loaded service with its current plist. Neither sync nor `restart` rewrites the plist.
+
+Run the `install` command above again after restoring the agent environment on another Mac. It discovers
+that machine's Python 3.11+ interpreter, writes the wrapper, absolute interpreter path and shim path
+as separate launchd arguments, and reloads the service.
 Run `./scripts/sync-codex-agent.sh` from an updated checkout to deploy the service, connection helper and default resources. Missing connection files use credential-free project defaults; initialize and fill cloud keys before launching. Existing custom files are preserved.
 
 The tracked templates write machine paths as `@HOME@`; the sync script substitutes your home directory on
@@ -1085,6 +1090,8 @@ codex-agent/
   bin/
     codex-auto-review-shim
     codex-auto-review-shim-service
+  launchd/
+    Codex 第三方模型代理
   shim-routes.json
 install.sh
 config/

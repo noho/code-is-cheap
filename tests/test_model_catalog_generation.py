@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -637,11 +638,26 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
         target=self.root/'custom agent target'
         shared=self.root/'custom shared home'
         self.env.update(TEST_SERVICE_LOADED='1', CODEX_AGENT_TARGET=str(target), CODEX_SHARED_HOME=str(shared))
+        name = 'Codex 第三方模型代理'
+        prototype = target / 'bin' / name
+        prototype.parent.mkdir(parents=True)
+        prototype.write_text('#!/bin/sh\nexit 77\n')
+        prototype.chmod(0o755)
+        label = 'com.leo.codex-auto-review-shim'
+        plist = self.root / 'home/Library/LaunchAgents' / f'{label}.plist'
+        plist.parent.mkdir(parents=True)
+        original = plistlib.dumps({'Label': label, 'ProgramArguments': [str(prototype)]})
+        plist.write_bytes(original)
         # The normal HOME destination deliberately has no route file.
         done=self.run_sync()
         self.assertEqual(done.returncode,0,done.stderr)
         self.assertIn(f'Synced codex-agent cards to {shared}',done.stdout)
         self.assertTrue((target/'shim-routes.json').is_file())
+        wrapper = target / 'launchd' / name
+        self.assertEqual(wrapper.read_bytes(), (self.repo / 'codex-agent/launchd' / name).read_bytes())
+        self.assertEqual(wrapper.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(prototype.read_text(), '#!/bin/sh\nexit 77\n')
+        self.assertEqual(plist.read_bytes(), original)
         self.assertFalse((self.root/'home/.codex-agent/shim-routes.json').exists())
         self.assert_loaded_service_actions()
 
