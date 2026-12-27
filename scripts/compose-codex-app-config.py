@@ -76,7 +76,7 @@ def apply_scalars(header: str, overrides: dict[str, str]) -> str:
 
 def compose_text(shared_text: str, base_text: str, card_text: str, card_name: str,
                  magnitude_options: str | None = None, magpie_model: str | None = None,
-                 *, bootstrap: bool = False) -> str:
+                 *, magpie_route: str | None = None, bootstrap: bool = False) -> str:
     base_header, base_sections = split_sections(base_text)
     _, shared_sections = split_sections(shared_text)
 
@@ -85,6 +85,17 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
         if (not magpie_model or card.get("model_provider") != "magpie"
                 or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)):
             raise ValueError("expected the Magpie card and a selected model")
+        options = json.loads(magpie_route or "{}")
+        if (not isinstance(options, dict) or set(options) - {"base_url", "model_catalog_url", "env_key"}
+                or not isinstance(options.get("base_url"), str)
+                or options.get("model_catalog_url") != options["base_url"] + "/codex/models"
+                or options.get("env_key", "MAGPIE_API_KEY") != "MAGPIE_API_KEY"):
+            raise ValueError("expected public Magpie route options")
+        # Replace the entire previous route, including old auth and nested tables.
+        section = "model_providers.magpie"
+        base_sections = {k: v for k, v in base_sections.items() if not k.startswith(section + ".")}
+        shared_sections[section] = apply_scalars(
+            shared_sections[section], {k: json.dumps(v) for k, v in options.items()})
         # The CLI's saved model, effort and UI preferences belong to its own home.
         card_sections = {}
         overrides = {"model_provider": '"magpie"', "model": json.dumps(magpie_model, ensure_ascii=False)}
@@ -216,9 +227,12 @@ def main() -> int:
     selection = ap.add_mutually_exclusive_group()
     selection.add_argument("--magnitude-options", help="launcher-selected Magnitude TOML settings")
     selection.add_argument("--magpie-model", help="initial model for the shared Magpie App home")
+    ap.add_argument("--magpie-route", help="public Magpie provider overrides")
     ap.add_argument("--business-tier", choices=("business-x", "business-max"),
                     help="compose from the Business account and seed a private app login")
     args = ap.parse_args()
+    if args.magpie_route and not args.magpie_model:
+        ap.error("--magpie-route requires --magpie-model")
     if args.business_tier:
         if any((args.base, args.card, args.out, args.magnitude_options, args.magpie_model)):
             ap.error("--business-tier uses fixed Business paths and its own model card")
@@ -241,7 +255,7 @@ def main() -> int:
 
     try:
         text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options, args.magpie_model,
-                            bootstrap=bootstrap)
+                            magpie_route=args.magpie_route, bootstrap=bootstrap)
     except ValueError as exc:
         ap.error(str(exc))
     if args.magnitude_options or args.magpie_model:

@@ -11,6 +11,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "http://127.0.0.1:3425"
+REMOTE = "https://studio.lan:8443"
+KEY = "gateway-private-fixture"
+LAUNCHERS = ("magpie_claude", "magpie_codex", "magpie_codex_app")
 MODEL = "local/owner/model/v2"
 PREFERRED = "group/preferred"
 
@@ -36,6 +39,10 @@ class MagpieTests(unittest.TestCase):
                        capture_output=True)
         (self.bins / "python3").symlink_to(sys.executable)
         (self.bins / "jq").symlink_to(shutil.which("jq"))
+        self.private = self.home / ".config/agent-tools/endpoints.json"
+        self.private.parent.mkdir()
+        self.configure(ORIGIN, "")
+        self.env.update(MAGPIE_API_KEY="fixture-secret", MAGPIE_BASE_URL="http://ignored.invalid")
         # Stub only OS App discovery/open. Use the installed composer and launchers.
         app = self.home / "ChatGPT.app"
         app.mkdir()
@@ -53,7 +60,8 @@ class MagpieTests(unittest.TestCase):
         ]}) + "200")
         self.stub("curl", '''
 root = Path(__file__).parent
-headers = sys.stdin.read()
+headers = sys.stdin.read().replace("gateway-private-fixture", "<gateway>")
+assert "MAGPIE_API_KEY" not in os.environ
 assert "HTTP_PROXY" not in os.environ
 assert sys.argv[1] == "-q" and "--noproxy" in sys.argv and "--max-time" in sys.argv
 assert "-L" not in sys.argv and "--location" not in sys.argv
@@ -62,8 +70,17 @@ sys.stdout.write((root/"response").read_text())
 ''')
         for client in ("codex", "claude", "fake-open"):
             self.stub(client, '''
-print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
+env = dict(os.environ)
+for key in ("ANTHROPIC_AUTH_TOKEN", "MAGPIE_API_KEY"):
+    if env.get(key) == "gateway-private-fixture":
+        env[key] = "<gateway>"
+print(json.dumps(dict(args=sys.argv[1:], env=env)))
 ''')
+
+    def configure(self, url, key, **sections):
+        doc = {"default": {"magpie": {"base_url": url, "api_key": key}}, **sections}
+        self.private.write_text(json.dumps(doc))
+        self.private.chmod(0o600)
 
     def stub(self, name, code):
         path = self.bins / name
@@ -76,19 +93,157 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
                              cwd=self.home, env=self.env | {"MAGPIE_MODEL": default},
                              capture_output=True, text=True, timeout=10)
         self.assertNotIn("fixture-secret", run.stdout + run.stderr)
+        self.assertNotIn(KEY, run.stdout + run.stderr)
         if fail:
             self.assertNotEqual(run.returncode, 0)
             self.assertEqual(run.stdout, "")
             return run.stderr
         self.assertEqual(run.returncode, 0, run.stderr)
-        return json.loads(run.stdout.splitlines()[-1])
+        native = json.loads(run.stdout.splitlines()[-1])
+        # Check public route overrides separately from the native argument order.
+        if command == "magpie_codex" and "-p" in native["args"] and "--help" not in args:
+            argv = native["args"]
+            pos = argv.index("-p")
+            route = {}
+            while pos >= 2 and argv[pos-2] == "-c":
+                field, value = argv[pos-1].removeprefix("model_providers.magpie.").split("=", 1)
+                route[field] = json.loads(value)
+                del argv[pos-2:pos]
+                pos -= 2
+            native["route"] = route
+        return native
+
+    def test_private_connection_required_before_any_request(self):
+        self.private.unlink()
+        for command in LAUNCHERS:
+            self.assertIn("endpoints.json", self.launch(command, fail=True))
+        self.assertFalse(self.private.exists())
+        self.configure(ORIGIN, "")
+        self.private.chmod(0o644)
+        self.assertIn("mode 600", self.launch("magpie_codex", fail=True))
+        for bad in (None, {}, {"shared": {"base_url": REMOTE, "api_key": KEY}},
+                    {"base_url": REMOTE}, {"base_url": REMOTE, "api_key": ""},
+                    {"base_url": ORIGIN, "api_key": KEY, "upstream_model": MODEL}):
+            self.configure(ORIGIN, KEY, override={"magpie": bad})
+            before = self.private.read_bytes()
+            for command in LAUNCHERS:
+                self.assertIn("endpoints.json", self.launch(command, fail=True))
+            self.assertEqual(self.private.read_bytes(), before)
+        self.assertFalse(self.trace.exists())
+
+    def test_bad_origins_and_unsafe_keys_are_redacted(self):
+        for url in ("file://host", "http://host:0", "http://host:65536", "http://host:",
+                    "http://host/v1", "https://host//", "http://host?", "http://host#",
+                    "http://host\\evil", "http://host,other", "http://[::1]evil",
+                    f"https://{KEY}@host", f"http://host?secret={KEY}", "https://host\n"):
+            self.configure(url, KEY)
+            self.assertIn("Magpie", self.launch("magpie_claude", fail=True))
+        for bad in (1, None, " ", "a b", KEY + "\r\nX: injected", KEY + "\x00", KEY + "中文"):
+            self.configure(ORIGIN, bad)
+            self.assertIn("Magpie", self.launch("magpie_codex", fail=True))
+        for host in ("localhost.example", "127.0.0.1.example", "192.168.1.10", "[::2]"):
+            self.configure(f"http://{host}:3425", "")
+            self.assertIn("Gateway Key", self.launch("magpie_codex", fail=True))
+        self.assertFalse(self.trace.exists())
+
+    def test_shared_remote_route_auth_and_relaunch_without_key(self):
+        self.response.write_text(json.dumps({"models": [{"slug": MODEL, "visibility": "list"}],
+                                             "data": [{"id": MODEL}]}) + "200")
+        self.env.update(NO_PROXY="internal", no_proxy="host")
+        app = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        self.configure(ORIGIN, "fixture-secret", override={"magpie": {"base_url": REMOTE + "/", "api_key": KEY}})
+        original = self.private.read_bytes()
+        for command in LAUNCHERS:
+            claude = command == "magpie_claude"
+            args = ["resume", "saved", "-m", MODEL] if command == "magpie_codex" else []
+            native = self.launch(command, *args)
+            curl, headers = json.loads(self.trace.read_text())
+            self.assertNotIn(KEY, str(curl))
+            self.assertEqual(curl[-1], REMOTE + ("/v1/models" if claude else "/v1/codex/models"))
+            self.assertIn("Authorization: Bearer <gateway>", headers)
+            self.assertEqual(native["env"]["NO_PROXY"], "internal,studio.lan")
+            self.assertEqual(native["env"]["no_proxy"], "host,studio.lan")
+            if claude:
+                self.assertEqual(native["env"]["ANTHROPIC_BASE_URL"], REMOTE)
+                self.assertEqual(native["env"]["ANTHROPIC_AUTH_TOKEN"], "<gateway>")
+                self.assertNotIn("MAGPIE_API_KEY", native["env"])
+                self.assertNotIn("ANTHROPIC_AUTH_TOKEN", native["args"][1])
+                self.assertNotIn("--setting-sources", native["args"])
+                continue
+            self.assertIn("x-openai-actor-authorization: magpie", headers)
+            self.assertEqual(native["env"]["MAGPIE_API_KEY"], "<gateway>")
+            if command == "magpie_codex_app":
+                argv = " ".join(native["args"])
+                self.assertNotIn("MAGPIE_API_KEY", argv)
+                self.assertNotIn(KEY, argv)
+                flags = list(zip(native["args"], native["args"][1:]))
+                for name in ("CODEX_HOME", "CODEX_SQLITE_HOME", "NO_PROXY", "no_proxy"):
+                    self.assertIn(("--env", f"{name}={native['env'][name]}"), flags)
+                self.assertNotIn(KEY, app.read_text())
+                route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
+                self.assertEqual(route["http_headers"], {"x-openai-actor-authorization": "magpie"})
+            else:
+                route = native["route"]
+            self.assertEqual(route["env_key"], "MAGPIE_API_KEY")
+            self.assertEqual(route["base_url"], REMOTE + "/v1")
+            self.assertEqual(route["model_catalog_url"], REMOTE + "/v1/codex/models")
+        self.assertEqual(self.private.read_bytes(), original)
+        self.assertNotIn(REMOTE, self.base.read_text())
+        self.assertNotIn(ORIGIN, self.base.read_text())
+        for host in ("localhost", "[::1]", "127.0.0.2"):
+            url = f"http://{host}:3425"
+            self.configure(REMOTE, KEY, override={"magpie": {"base_url": url, "api_key": ""}})
+            native = self.launch("magpie_codex_app")
+            self.assertNotIn("MAGPIE_API_KEY", native["env"])
+            self.assertNotIn("MAGPIE_API_KEY", native["args"])
+            self.assertNotIn("Authorization:", json.loads(self.trace.read_text())[1])
+            route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
+            self.assertNotIn("env_key", route)
+            self.assertEqual(route["base_url"], url + "/v1")
+            self.assertNotIn(REMOTE, app.read_text())
+
+    def test_one_connection_snapshot_even_if_file_changes_during_discovery(self):
+        self.stub("curl", '''
+assert sys.argv[-1].startswith("https://studio.lan:8443/v1/")
+assert "Bearer gateway-private-fixture" in sys.stdin.read()
+# curl gets PATH only. Locate the fixture through the stub, never the OS home.
+private = Path(__file__).resolve().parents[2] / ".config/agent-tools/endpoints.json"
+assert private.is_file()
+private.write_text("{}")
+print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}200', end="")
+''')
+        for command in LAUNCHERS:
+            self.configure(REMOTE, KEY)
+            native = self.launch(command)
+            if command == "magpie_claude":
+                self.assertEqual(native["env"]["ANTHROPIC_AUTH_TOKEN"], "<gateway>")
+                self.assertEqual(native["env"]["ANTHROPIC_BASE_URL"], REMOTE)
+            else:
+                self.assertEqual(native["env"]["MAGPIE_API_KEY"], "<gateway>")
+                if command == "magpie_codex_app":
+                    app = Path(native["env"]["CODEX_HOME"]) / "config.toml"
+                    route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
+                else:
+                    route = native["route"]
+                self.assertEqual(route["base_url"], REMOTE + "/v1")
+
+    def test_cli_cannot_redirect_gateway_or_catalog(self):
+        self.configure(REMOTE, KEY)
+        for args in (["-c", 'model_providers.magpie.base_url="https://other.invalid"'],
+                     ["--config=model_catalog_json=other"], ["-cmodel_provider=other"]):
+            self.assertIn("manages provider", self.launch("magpie_codex", *args, fail=True))
+        self.assertFalse(self.trace.exists())
+        self.launch("magpie_codex", "-c", 'model_reasoning_effort="high"', "--", "-cmodel_provider=literal")
 
     def test_codex_priority_and_native_passthrough(self):
         original = self.base.read_bytes()
         folder = self.shared / "sessions"
         folder.mkdir()
         (folder / "saved.jsonl").write_text("synthetic")
-        self.assertEqual(self.launch("magpie_codex")["args"], ["--model", PREFERRED, "-p", "magpie"])
+        native = self.launch("magpie_codex")
+        self.assertEqual(native["args"], ["--model", PREFERRED, "-p", "magpie"])
+        self.assertEqual(native["route"], {"base_url": ORIGIN + "/v1", "model_catalog_url": ORIGIN + "/v1/codex/models"})
+        self.assertNotIn("MAGPIE_API_KEY", native["env"])
         args, _ = json.loads(self.trace.read_text())
         self.assertEqual(args[-1], ORIGIN + "/v1/codex/models")
         self.assertEqual(self.launch("magpie_codex", default=MODEL)["args"][1], MODEL)
@@ -179,6 +334,7 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
         config = self.home / ".codex-agent/app-data/magpie/home/config.toml"
         self.assertEqual(tomllib.loads(config.read_text())["model"], MODEL)
         self.trace.unlink()
+        self.private.unlink()
         self.launch("magpie_codex", "resume", "--help")
         self.launch("magpie_claude", "--help")
         self.assertFalse(self.trace.exists())
@@ -238,10 +394,6 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
         stale = {key: "1" if key.startswith("CLAUDE_") else "fixture-secret" for key in overrides}
         original = json.dumps({"keep": True, "apiKeyHelper": "fixture-secret", "env": stale})
         settings.write_text(original)
-        # Magpie has no dependency on the other providers' private connections.
-        private = self.home / ".config/agent-tools/endpoints.json"
-        private.parent.mkdir()
-        private.write_text("unreadable fixture-secret")
         self.response.write_text(json.dumps({"data": [dict(id="auto"), dict(id=MODEL)]}) + "200")
         for args, default, chosen in (([], "", "auto"), ([], MODEL, MODEL),
                                       (["-c"], "", "auto"), (["--full-access", "--resume", "saved"], MODEL, MODEL),
@@ -261,7 +413,12 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
             else:
                 self.assertEqual(native["args"][2:], args)
             supplied = document["env"]
+            self.assertNotIn("ANTHROPIC_AUTH_TOKEN", supplied)
+            self.assertEqual(native["env"]["ANTHROPIC_AUTH_TOKEN"], "magpie-claude")
+            self.assertEqual(native["env"]["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"], "1")
             for key, value in overrides.items():
+                if key == "ANTHROPIC_AUTH_TOKEN":
+                    continue
                 self.assertEqual(supplied[key], value)
                 self.assertEqual(native["env"][key], value)
             self.assertEqual(supplied["ANTHROPIC_MODEL"], chosen)
@@ -314,9 +471,8 @@ print(json.dumps(dict(args=sys.argv[1:], env=dict(os.environ))))
 
     def test_other_claude_providers_leave_api_key_helper_alone(self):
         private = self.home / ".config/agent-tools/endpoints.json"
-        private.parent.mkdir()
         connection = {"base_url": "https://example.invalid", "upstream_model": MODEL, "api_key": "stub"}
-        private.write_text(json.dumps({"default": {"mimo": {"claude": connection}}}))
+        private.write_text(json.dumps({"default": {"mimo": {"claude": connection}, "magpie": "invalid"}}))
         private.chmod(0o600)
         for args in ([], ["--full-access"]):
             native = self.launch("mimo_claude", *args)

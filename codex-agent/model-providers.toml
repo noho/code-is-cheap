@@ -36,8 +36,8 @@ requires_openai_auth = false
 
 [model_providers.magpie]
 name = "Magpie"
-base_url = "http://127.0.0.1:3425/v1"
-model_catalog_url = "http://127.0.0.1:3425/v1/codex/models"
+base_url = "https://magpie.invalid/v1"
+model_catalog_url = "https://magpie.invalid/v1/codex/models"
 wire_api = "responses"
 requires_openai_auth = false
 supports_websockets = false

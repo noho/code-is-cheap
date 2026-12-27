@@ -3,6 +3,7 @@
 
 import argparse
 import copy
+import ipaddress
 import json
 import os
 import re
@@ -14,11 +15,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 FIELDS = {"base_url", "upstream_model", "api_key"}
-MAGPIE = "http://127.0.0.1:3425"
+# The static profile must never route an unconfigured client to a gateway.
 MAGPIE_PROVIDER = {
     "name": "Magpie",
-    "base_url": MAGPIE + "/v1",
-    "model_catalog_url": MAGPIE + "/v1/codex/models",
+    "base_url": "https://magpie.invalid/v1",
+    "model_catalog_url": "https://magpie.invalid/v1/codex/models",
     "wire_api": "responses",
     "requires_openai_auth": False,
     "supports_websockets": False,
@@ -174,26 +175,23 @@ def factory_document():
     return doc
 
 
+def private_document():
+    path = user_path()
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return {"default": {}, "override": {}}
+    if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.getuid()):
+        raise ValueError("private file must be an owned regular file with mode 600")
+    return read_json(path.read_text())
+
+
 def load_endpoints():
     """Return one effective snapshot, replacing whole runtime connections."""
     try:
         factory = factory_document()
-        path = user_path()
-        try:
-            info = path.lstat()
-        except FileNotFoundError:
-            local = {"default": {}, "override": {}}
-        else:
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or stat.S_IMODE(info.st_mode) != 0o600
-                or info.st_uid != os.getuid()
-            ):
-                raise ValueError(
-                    "private file must be an owned regular file with mode 600"
-                )
-            local = read_json(path.read_text())
-        local = validate_document(local, factory["default"])
+        local = validate_document(private_document(), factory["default"])
         result = copy.deepcopy(factory["default"])
         for section in ["default", "override"]:
             for provider, runtimes in local.get(section, {}).items():
@@ -288,12 +286,75 @@ def magnitude_settings(value, runtime):
         raise NativeExecError(str(error)) from None
 
 
-def magpie_model(runtime, explicit="", *, native=False):
-    """Preflight the local gateway. Codex fetches its own full catalog."""
+def validate_magpie(value):
+    if not isinstance(value, dict) or set(value) != {"base_url", "api_key"}:
+        raise ValueError
+    url, key = value["base_url"], value["api_key"]
+    validate_url(url)
+    parts = urlsplit(url)
+    host = parts.hostname
+    if (parts.path not in ("", "/") or parts.port == 0 or not url.isprintable()
+            or "?" in url or "#" in url
+            or not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:.]+\])(?::[0-9]+)?", parts.netloc)
+            or not isinstance(key, str) or not re.fullmatch(r"[!-~]*", key)):
+        raise ValueError
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        if (len(host) > 253 or re.fullmatch(r"[0-9.]+", host)
+                or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                       for label in host.split("."))):
+            raise ValueError
+        loopback = host == "localhost"
+    if not loopback and not key:
+        raise NativeExecError("Non-loopback Magpie requires its own Gateway Key in endpoints.json (api_key).")
+    return url.rstrip("/"), key, host
+
+
+def magpie_connection():
+    """Only interactive Magpie launches consume this private, cross-runtime pair."""
+    try:
+        doc = private_document()
+        if not isinstance(doc, dict) or "default" not in doc:
+            raise ValueError
+        selected = None
+        for section in ("default", "override"):
+            providers = doc.get(section, {})
+            if not isinstance(providers, dict):
+                raise ValueError
+            if "magpie" not in providers:
+                continue
+            selected = validate_magpie(providers["magpie"])
+        if selected is None:
+            raise ValueError
+        return selected
+    except NativeExecError:
+        raise
+    except (OSError, ValueError, TypeError, RecursionError):
+        raise NativeExecError(
+            "Missing or invalid Magpie connection. Set default.magpie or override.magpie in "
+            "~/.config/agent-tools/endpoints.json (owned file, mode 600) with exactly "
+            "base_url (http(s)://host[:port]) and api_key (Gateway Key, empty only for loopback)."
+        ) from None
+
+
+def magpie_bypass(host):
+    bypass = {}
+    for name in ("NO_PROXY", "no_proxy"):
+        targets = os.environ.get(name) or os.environ.get(name.swapcase(), "")
+        if targets != "*" and host not in targets.split(","):
+            targets = f"{targets},{host}" if targets else host
+        bypass[name] = targets
+    return bypass
+
+
+def magpie_model(runtime, root, token, explicit="", *, native=False):
+    """Preflight the selected gateway. Codex fetches its own full catalog."""
     claude = runtime == "claude"
-    url = MAGPIE + "/v1/models" if claude else MAGPIE_PROVIDER["model_catalog_url"]
-    headers = (b"Authorization: Bearer magpie-claude\nanthropic-version: 2023-06-01\n"
-               if claude else b"x-openai-actor-authorization: magpie\n")
+    url = root + ("/v1/models" if claude else "/v1/codex/models")
+    headers = b"anthropic-version: 2023-06-01\n" if claude else b"x-openai-actor-authorization: magpie\n"
+    if token:
+        headers += f"Authorization: Bearer {token}\n".encode("ascii")
     try:
         result = subprocess.run(
             ["curl", "-q", "--noproxy", "*", "--max-time", "4", "--max-filesize", "33554432",
@@ -321,7 +382,8 @@ def magpie_model(runtime, explicit="", *, native=False):
             if supported[name] and row.get("visibility", "list" if claude else None) == "list":
                 visible[name] = row.get("priority", float("inf"))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
-        raise NativeExecError(f"Cannot read the Magpie model list at {url}. Check that Magpie is running.") from None
+        raise NativeExecError("Cannot read the Magpie model list. Check that Magpie is running, "
+                              "the address is reachable and the Gateway Key is valid.") from None
     if native:
         # Explicit native model flags win even if MAGPIE_MODEL is stale.
         return None
@@ -338,7 +400,24 @@ def magpie_model(runtime, explicit="", *, native=False):
     return min(visible, key=visible.get)
 
 
-def magpie_codex(mode, explicit):
+def check_magpie_overrides(args):
+    # A later native -c must not redirect the gateway credential or its catalog.
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg in ("-c", "--config") and index + 1 < len(args):
+            setting = args[index + 1]
+        elif arg.startswith(("-c", "--config=")):
+            setting = arg.removeprefix("--config=").removeprefix("-c").lstrip("=")
+        else:
+            continue
+        field = setting.partition("=")[0].split(".")[0].strip().strip("'\"")
+        if field in ("model_provider", "model_providers", "model_catalog_url", "model_catalog_json"):
+            raise NativeExecError("magpie_codex manages provider and catalog settings from endpoints.json.")
+
+
+def magpie_codex(mode, explicit, args, app_home):
+    root, key, host = magpie_connection()
     try:
         home = Path(os.environ["CODEX_HOME"])
         base = tomllib.loads((home / "config.toml").read_text())
@@ -354,11 +433,43 @@ def magpie_codex(mode, explicit):
             raise ValueError
     except (OSError, KeyError, TypeError, ValueError):
         raise NativeExecError("Missing or stale Magpie profile. Run ./scripts/sync-codex-agent.sh.") from None
-    if mode != "app" and "model_catalog_json" in base:
-        raise NativeExecError("Move shared model_catalog_json to its owning profile to use Magpie's native catalog.")
-    model = magpie_model("codex", explicit, native=mode == "native")
-    if model:
-        print(model)
+    if mode != "app":
+        check_magpie_overrides(args)
+        if "model_catalog_json" in base or "model_catalog_url" in base:
+            raise NativeExecError("Move shared model_catalog_json/model_catalog_url to its owning profile "
+                                  "to use Magpie's native catalog.")
+    model = magpie_model("codex", root, key, explicit, native=mode == "native")
+    options = {"base_url": root + "/v1", "model_catalog_url": root + "/v1/codex/models"}
+    bypass = magpie_bypass(host)
+    env = dict(os.environ, **bypass)
+    env.pop("MAGPIE_API_KEY", None)
+    if key:
+        options["env_key"] = "MAGPIE_API_KEY"
+        env["MAGPIE_API_KEY"] = key
+    if mode == "app":
+        # Only public route options go to the composer.
+        if not app_home or not args:
+            raise NativeExecError("Missing Magpie App launch arguments.")
+        result = subprocess.run([
+            "compose-codex-app-config.py", "--base", home / "config.toml",
+            "--card", home / "magpie.config.toml", "--out", Path(app_home) / "config.toml",
+            "--magpie-model", model, "--magpie-route", json.dumps(options),
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            raise NativeExecError("Cannot compose Magpie App configuration.")
+        env["CODEX_HOME"] = env["CODEX_SQLITE_HOME"] = app_home
+        # Let ChatGPT inherit the key from open's environment. A bare --env name clears it.
+        flags = []
+        for name, value in bypass.items():
+            flags.extend(["--env", f"{name}={value}"])
+        exec_native([args[0], *flags, *args[1:]], env)
+    else:
+        # The launcher positions -p after native subcommands such as exec/resume.
+        pos = args.index("-p")
+        flags = ["--model", model] if model else []
+        for field, value in options.items():
+            flags.extend(["-c", f"model_providers.magpie.{field}={json.dumps(value)}"])
+        exec_native(["codex", *args[:pos], *flags, *args[pos:]], env)
 
 
 def magpie_claude_settings(args):
@@ -367,27 +478,21 @@ def magpie_claude_settings(args):
         if arg == "--":
             break
         if arg.split("=", 1)[0] == "--settings":
-            raise NativeExecError("magpie_claude manages --settings for local credential isolation")
+            raise NativeExecError("magpie_claude manages --settings for credential isolation")
         if arg == "--model" and index + 1 < len(args):
             explicit = args[index + 1]
         elif arg.startswith("--model="):
             explicit = arg.split("=", 1)[1]
-    # Only bypass lists belong in --settings. Proxy URLs can contain credentials.
-    bypass = {}
-    for name in ("NO_PROXY", "no_proxy"):
-        targets = os.environ.get(name) or os.environ.get(name.swapcase(), "")
-        if targets != "*" and "127.0.0.1" not in targets.split(","):
-            targets = f"{targets},127.0.0.1" if targets else "127.0.0.1"
-        bypass[name] = targets
+    root, key, host = magpie_connection()
+    token = key or "magpie-claude"
     discovery = os.environ.get("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY")
     # Leave /model, effort and model-specific limits to the client and gateway.
     return {
-        **bypass,
-        "ANTHROPIC_BASE_URL": MAGPIE,
-        "ANTHROPIC_MODEL": magpie_model("claude", explicit),
+        **magpie_bypass(host),
+        "ANTHROPIC_BASE_URL": root,
+        "ANTHROPIC_MODEL": magpie_model("claude", root, token, explicit),
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "0" if discovery == "0" else "1",
         # Claude can load these from settings.json after environment scrubbing.
-        "ANTHROPIC_AUTH_TOKEN": "magpie-claude",
         "ANTHROPIC_API_KEY": "",
         "ANTHROPIC_CUSTOM_HEADERS": "",
         "CLAUDE_CODE_USE_BEDROCK": "0",
@@ -396,7 +501,7 @@ def magpie_claude_settings(args):
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_QUOTA_CHECK": "1",
         "DISABLE_NON_ESSENTIAL_MODEL_CALLS": "1",
-    }
+    }, token
 
 
 def claude_connection_settings(provider, compact_window, max_context, api_timeout):
@@ -473,11 +578,13 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
         }
     }
     if provider == "magpie":
-        settings = magpie_claude_settings(args)
+        settings, token = magpie_claude_settings(args)
         env = {name: val for name, val in env.items()
                if not name.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SUBAGENT_MODEL"))
                and name != "CLAUDE_CODE_EFFORT_LEVEL"}
         env.update(settings)
+        # Keep user/project preferences, while protecting host auth from saved env.
+        env["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
     else:
         settings, token = claude_connection_settings(provider, compact_window, max_context, api_timeout)
         if provider == "magnitude":
@@ -485,10 +592,10 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
                 env.pop(name, None)
             # Magnitude 0.3.48 rejects Anthropic tool_reference blocks.
             env.setdefault("ENABLE_TOOL_SEARCH", "false")
-        env["ANTHROPIC_AUTH_TOKEN"] = token
+    env["ANTHROPIC_AUTH_TOKEN"] = token
     document = {"env": settings}
     if provider == "magpie":
-        # A saved helper can add x-api-key even with the local Bearer token.
+        # A saved helper can add x-api-key even with a Bearer token.
         document["apiKeyHelper"] = ""
     if full_access:
         document.update(sandbox={"enabled": False}, skipDangerousModePermissionPrompt=True)
@@ -511,6 +618,7 @@ def main(error_fd=None):
     parser.add_argument("--magnitude-codex-options", action="store_true")
     parser.add_argument("--magpie-codex", choices=("app", "new", "native"))
     parser.add_argument("--magpie-model", default="")
+    parser.add_argument("--magpie-app-home")
     parser.add_argument("--full-access", action="store_true")
     parser.add_argument("--compact-window", default="786432")
     parser.add_argument("--max-context", default="")
@@ -539,7 +647,8 @@ def main(error_fd=None):
         elif args.check and (args.magnitude_codex_options or args.magpie_codex or args.launch_claude):
             parser.error("--check cannot be combined with launch options")
         elif args.magpie_codex:
-            magpie_codex(args.magpie_codex, args.magpie_model)
+            magpie_codex(args.magpie_codex, args.magpie_model,
+                         args.args[1:] if args.args[:1] == ["--"] else args.args, args.magpie_app_home)
         elif args.magnitude_codex_options:
             value = connection("magnitude", "codex")
             options = magnitude_settings(value, "codex")
