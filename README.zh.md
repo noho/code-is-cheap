@@ -461,7 +461,8 @@ magpie_codex_app --model 'provider/model' "$PWD"
 将 `SESSION_ID` 设为已保存的会话 ID。显式传入 `-m` 或 `--model` 的值（包括别名）由 Codex CLI 原生校验。
 设置 `MAGPIE_MODEL` 或为 Claude、App 显式指定模型时，请使用网关返回的完整模型 ID，保留所有斜杠。
 可指定 API 支持的隐藏模型。
-新建和恢复会话均优先使用显式指定的模型，其次使用 `MAGPIE_MODEL`，否则按网关优先级选择可见模型，同级按返回顺序。
+新建和恢复会话均优先使用显式指定的模型，其次使用 `MAGPIE_MODEL`。Claude 启动器会在所选 ID 无效时报错退出。
+两者都未指定时，Codex CLI 和 App 按网关优先级选择可见模型，同级按返回顺序。
 Codex 恢复会话时若未指定模型，会使用上述启动器默认值。若需使用特定模型，请传入 `-m`。
 Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.codex/magpie.config.toml`。
 启动器保留该文件，按需用 `--model` 传入默认模型。App 首次启动时不继承 CLI 的默认推理强度。
@@ -475,6 +476,22 @@ Codex 可能将 TUI 偏好、上次选择的模型和推理强度写入 `~/.code
 请使用支持 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` 的 Claude Code，避免已保存的凭据覆盖该令牌。
 启动器保留 `--settings` 参数，仅在本次启动中禁用 `apiKeyHelper`、自定义请求头和其他云服务开关，
 保留用户和项目设置。
+
+`magpie_claude` 使用 Claude Code 的 User-Agent 请求 `/v1/models`，让启动时的模型 ID 与
+`/model` 菜单一致（例如 `anthropic/magpie-27`）。对 `group/cheap` 等旧版原始 ID，启动器按需查询
+普通网关目录，按完整 ID 校验，不根据显示名或顺序推断映射。
+若校验原始 ID 时无法获取或解析普通目录，启动器会中止启动，避免静默切换模型产生意外费用。
+对已保存的选择、`--model` 和 `MAGPIE_MODEL`，启动器优先按完整 ID 校验 Claude 目录，即使该条目已禁用。
+仅当完整 ID 不在目录中时，形如 `anthropic/magpie-27[1m]` 的数字别名才可按 API 支持的基础 ID 校验。
+启动器保留用户指定的单个 `[1m]` 或 `[1M]` 后缀，不会自动追加。
+`/model` 将选择保存在 `~/.claude/settings.json`（或 `$CLAUDE_CONFIG_DIR/settings.json`）的顶层 `model` 字段。
+未指定 `--model` 和 `MAGPIE_MODEL` 且已启用用户设置时，启动器会根据当前网关目录校验保存的模型。
+校验通过后，启动器通过 `--model` 原样传入保存值，使其优先于项目设置中的 `model`。
+若未保存模型、网关不支持该模型或 `--setting-sources` 排除了用户设置，
+启动器则通过 `--model` 传入 Claude 目录中优先级最高的可见模型，
+同级按返回顺序。两种情况下启动器均不设置 `ANTHROPIC_MODEL`，也不改写设置文件。
+上下文窗口和自动压缩仍由 Claude Code 管理，客户端仍可能提示模型或上下文窗口未知。
+
 仅 `magpie_claude` 默认将 `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` 设为 `1`，启用原生 `/model` 菜单。
 Claude Code 客户端决定是否显示搜索框。实测 2.1.358 中，短列表可用方向键选择，长列表可搜索。
 只有进程环境变量的值恰好为 `0` 时才会关闭 Claude 的原生模型发现。

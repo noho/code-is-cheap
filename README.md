@@ -488,8 +488,9 @@ magpie_codex_app --model 'provider/model' "$PWD"
 Set `SESSION_ID` to the saved session ID. Codex CLI validates explicit `-m` and `--model` values
 natively, including aliases. For `MAGPIE_MODEL` and explicit Claude or App choices, use exact
 gateway IDs, including all slashes. Hidden models are allowed if the API supports them.
-For new and resumed chats, an explicit model wins over `MAGPIE_MODEL`. Otherwise the launcher
-uses the highest-priority visible gateway model, keeping gateway order for ties.
+For new and resumed chats, an explicit model wins over `MAGPIE_MODEL`. The Claude launcher
+rejects an invalid selection. Without either, Codex CLI and App use the
+highest-priority visible gateway model, keeping gateway order for ties.
 Codex resume without a model uses this launcher default. Pass `-m` to resume with a specific model.
 Codex can save TUI preferences, the last model and reasoning effort in `~/.codex/magpie.config.toml`.
 The launcher leaves that file intact and supplies the default with `--model` when needed.
@@ -507,6 +508,25 @@ child's `ANTHROPIC_AUTH_TOKEN`
 `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` support to keep saved credentials from replacing it.
 The launcher reserves `--settings` to disable `apiKeyHelper`, custom headers and other provider
 switches for this launch. User and project settings remain enabled.
+
+`magpie_claude` requests `/v1/models` with a Claude Code user agent so startup and `/model`
+use the same IDs (for example, `anthropic/magpie-27`). It checks older raw IDs such as
+`group/cheap` against the regular gateway list as needed, without translating IDs by name or order.
+If the launcher cannot fetch or parse that list to verify a raw ID, it stops to avoid silently
+switching models and incurring unexpected charges.
+For saved choices, `--model` and `MAGPIE_MODEL`, an exact Claude catalog entry takes precedence, even if disabled.
+Only when that entry is absent can a numeric alias such as `anthropic/magpie-27[1m]` match its
+API-supported base ID. The launcher preserves a single `[1m]` or `[1M]` suffix and never adds one.
+`/model` saves the choice in the top-level `model` field of `~/.claude/settings.json`
+(or `$CLAUDE_CONFIG_DIR/settings.json`). With neither `--model` nor `MAGPIE_MODEL`, the launcher
+checks the saved choice against the current gateway if user settings are enabled.
+It passes a supported choice unchanged via `--model` so it takes precedence over the project's `model`.
+If the choice is missing or unsupported, or `--setting-sources` excludes user settings, the launcher
+passes the highest-priority visible Claude model via `--model`, keeping gateway order for ties.
+In both cases the launcher leaves `ANTHROPIC_MODEL` unset and the settings file untouched.
+Claude Code manages context limits and auto-compaction and may still warn about an unknown
+model or context window.
+
 Only `magpie_claude` defaults `CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY` to `1` for the native
 `/model` menu. Claude Code decides when to show a search box. In 2.1.358, you can use the arrow
 keys on short lists and search long lists. Only a literal `0` in the process environment

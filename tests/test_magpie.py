@@ -16,6 +16,8 @@ KEY = "gateway-private-fixture"
 LAUNCHERS = ("magpie_claude", "magpie_codex", "magpie_codex_app")
 MODEL = "local/owner/model/v2"
 PREFERRED = "group/preferred"
+ALIAS = "anthropic/magpie-27"
+DEFAULT_ALIAS = "anthropic/magpie-91"
 
 
 def app_key_name(root):
@@ -70,6 +72,17 @@ assert "HTTP_PROXY" not in os.environ
 assert sys.argv[1] == "-q" and "--noproxy" in sys.argv and "--max-time" in sys.argv
 assert "-L" not in sys.argv and "--location" not in sys.argv
 (root/"trace").write_text(json.dumps([sys.argv[1:], headers]))
+claude = "User-Agent: claude-cli/2.1.358 (external, cli)" in headers
+if (root/"claude-response").exists():
+    with (root/"requests").open("a") as log:
+        print("claude" if claude else "raw", file=log)
+    assert sys.argv[-1].endswith("/v1/models")
+    assert "anthropic-version: 2023-06-01" in headers
+    assert "Authorization: Bearer <gateway>" in headers
+    assert "gateway-private-fixture" not in str(sys.argv)
+    if claude:
+        sys.stdout.write((root/"claude-response").read_text())
+        sys.exit()
 sys.stdout.write((root/"response").read_text())
 ''')
         for client in ("codex", "claude", "fake-open"):
@@ -328,7 +341,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
     def test_claude_marker_is_public_only_on_keyless_loopback(self):
         name = "local/magpie-claude"
         self.response.write_text(json.dumps({"data": [{"id": name}]}) + "200")
-        self.assertEqual(self.launch("magpie_claude")["env"]["ANTHROPIC_MODEL"], name)
+        self.assertEqual(self.launch("magpie_claude")["args"][2:], ["--model", name])
         self.configure(ORIGIN, "magpie-claude")
         error = self.launch("magpie_claude", fail=True)
         self.assertIn("Gateway Key", error)
@@ -552,6 +565,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}]}200', end="")
             self.assertEqual(curl[-1], ORIGIN + "/v1/models")
             self.assertIn("Bearer magpie-claude", headers)
             self.assertIn("anthropic-version: 2023-06-01", headers)
+            self.assertIn("User-Agent: claude-cli/", headers)
             self.assertEqual(native["args"][0], "--settings")
             document = json.loads(native["args"][1])
             self.assertEqual(document["apiKeyHelper"], "")
@@ -559,8 +573,11 @@ print('{"models":[{"slug":"auto","visibility":"list"}]}200', end="")
                 self.assertEqual(document["sandbox"], {"enabled": False})
                 self.assertTrue(document["skipDangerousModePermissionPrompt"])
                 self.assertEqual(native["args"][2:], ["--permission-mode", "bypassPermissions", "--resume", "saved"])
-            else:
+            elif default or "--model" in args:
                 self.assertEqual(native["args"][2:], args)
+            else:
+                self.assertEqual(native["args"][2:], ["--model", chosen, *args])
+                chosen = None
             supplied = document["env"]
             self.assertNotIn("ANTHROPIC_AUTH_TOKEN", supplied)
             self.assertEqual(native["env"]["ANTHROPIC_AUTH_TOKEN"], "magpie-claude")
@@ -570,15 +587,171 @@ print('{"models":[{"slug":"auto","visibility":"list"}]}200', end="")
                     continue
                 self.assertEqual(supplied[key], value)
                 self.assertEqual(native["env"][key], value)
-            self.assertEqual(supplied["ANTHROPIC_MODEL"], chosen)
             self.assertEqual(native["env"]["ANTHROPIC_BASE_URL"], ORIGIN)
-            self.assertEqual(native["env"]["ANTHROPIC_MODEL"], chosen)
+            for env in (supplied, native["env"]):
+                if chosen is None:
+                    self.assertNotIn("ANTHROPIC_MODEL", env)
+                else:
+                    self.assertEqual(env["ANTHROPIC_MODEL"], chosen)
         self.assertEqual(self.launch("magpie_claude", "--", "--settings")["args"][-2:], ["--", "--settings"])
         self.trace.unlink()
         for args in (["--settings", "fixture-secret"], ["--settings=fixture-secret"]):
             self.assertIn("--settings", self.launch("magpie_claude", *args, fail=True))
         self.assertFalse(self.trace.exists())
         self.assertEqual(settings.read_text(), original)
+
+    def claude_catalogs(self):
+        self.configure(REMOTE, KEY)
+        # Different ordering and display names must never imply an ID mapping.
+        (self.bins / "claude-response").write_text(json.dumps({"data": [
+            dict(id=ALIAS, display_name="Astra", priority=9),
+            dict(id="anthropic/magpie-4", supported_in_api=False, priority=0),
+            dict(id="anthropic/magpie-5", visibility="hide", priority=0),
+            dict(id=DEFAULT_ALIAS, display_name="Cheap", priority=1),
+            dict(id="anthropic/magpie-3", priority=1),
+        ]}) + "200")
+        self.response.write_text(json.dumps({"data": [
+            dict(id="group/cheap", display_name="Group"),
+            dict(id="codex/gpt-6.3-astra", display_name="Codex"),
+        ]}) + "200")
+        settings = self.home / ".claude/settings.json"
+        settings.parent.mkdir()
+        return settings
+
+    def assert_claude_selection(self, args, expected, requests, default=""):
+        log = self.bins / "requests"
+        log.write_text("")
+        native = self.launch("magpie_claude", *args, default=default)
+        self.assertEqual(log.read_text().splitlines(), requests)
+        self.assertEqual(native["args"][2:], expected)
+        document = json.loads(native["args"][1])
+        self.assertNotIn("model", document)
+        self.assertEqual(document["apiKeyHelper"], "")
+        self.assertEqual(native["env"]["ANTHROPIC_AUTH_TOKEN"], "<gateway>")
+        for env in (native["env"], document["env"]):
+            self.assertNotIn("CLAUDE_CODE_MAX_CONTEXT_TOKENS", env)
+            self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env)
+            if not default:
+                self.assertNotIn("ANTHROPIC_MODEL", env)
+        return native
+
+    def test_claude_saved_model_relaunch_and_config_dir(self):
+        settings = self.claude_catalogs()
+        self.assert_claude_selection([], ["--model", DEFAULT_ALIAS], ["claude"])
+        self.assertFalse(settings.exists())
+        original = json.dumps({"model": ALIAS, "env": {"ANTHROPIC_API_KEY": "fixture-secret"}})
+        settings.write_text(original)
+        self.response.write_text("bad response500")
+        for args in ([], ["--resume", "saved"], ["-c"], ["--", "--model", "literal"],
+                     ["--setting-sources=user,project"]):
+            self.assert_claude_selection(args, ["--model", ALIAS, *args], ["claude"])
+        for args in (["--setting-sources", ""], ["--setting-sources=project,local"]):
+            self.assert_claude_selection(args, ["--model", DEFAULT_ALIAS, *args], ["claude"])
+        self.env.update(CLAUDE_CONFIG_DIR=str(self.home / "custom config"),
+                        CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY="0")
+        custom = Path(self.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+        custom.parent.mkdir()
+        custom.write_text('{"model":"anthropic/magpie-999"}')
+        self.assert_claude_selection(["-c"], ["--model", DEFAULT_ALIAS, "-c"], ["claude"])
+        custom.write_text('{"model":"anthropic/magpie-5"}')
+        native = self.assert_claude_selection([], ["--model", "anthropic/magpie-5"], ["claude"])
+        self.assertEqual(native["env"]["CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"], "0")
+        self.assertEqual(settings.read_text(), original)
+
+    def test_claude_saved_model_precedes_project_model(self):
+        # launch() runs in self.home, so its .claude/settings.json is project-local here.
+        project = self.claude_catalogs()
+        project.write_text('{"model":"project-missing-model"}')
+        user = self.home / "user-config/settings.json"
+        user.parent.mkdir()
+        self.env["CLAUDE_CONFIG_DIR"] = str(user.parent)
+        user.write_text(json.dumps({"model": ALIAS + "[1M]"}))
+        self.assert_claude_selection([], ["--model", ALIAS + "[1M]"], ["claude"])
+        args = ["--setting-sources", "project"]
+        self.assert_claude_selection(args, ["--model", DEFAULT_ALIAS, *args], ["claude"])
+        self.assertEqual(project.read_text(), '{"model":"project-missing-model"}')
+
+    def test_claude_saved_model_with_context_suffix(self):
+        settings = self.claude_catalogs()
+        original = json.dumps({"model": ALIAS + "[1m]"})
+        settings.write_text(original)
+        self.assert_claude_selection([], ["--model", ALIAS + "[1m]"], ["claude"])
+        self.assertEqual(settings.read_text(), original)
+        for model in ("anthropic/magpie-4[1M]", "anthropic/magpie-999[1m]"):
+            settings.write_text(json.dumps({"model": model}))
+            self.assert_claude_selection([], ["--model", DEFAULT_ALIAS], ["claude"])
+
+    def test_claude_context_suffix_requires_supported_alias(self):
+        self.claude_catalogs()
+        for model, error in (
+            ("anthropic/magpie-4[1m]", "Unsupported"),
+            ("anthropic/magpie-999[1m]", "Unknown"),
+            (ALIAS + "[1m][1m]", "Unknown"),
+            ("group/cheap[1m]", "Unknown"),
+        ):
+            with self.subTest(model=model):
+                self.assertIn(error + " Magpie", self.launch("magpie_claude", "--model", model, fail=True))
+        self.assertIn("Unsupported Magpie", self.launch("magpie_claude", default="anthropic/magpie-4[1M]", fail=True))
+
+    def test_claude_exact_context_id_takes_precedence(self):
+        self.response.write_text(json.dumps({"data": [
+            dict(id=ALIAS), dict(id=ALIAS + "[1m]", supported_in_api=False),
+            dict(id=DEFAULT_ALIAS, supported_in_api=False), dict(id=DEFAULT_ALIAS + "[1m]"),
+        ]}) + "200")
+        self.assertIn("Unsupported Magpie", self.launch("magpie_claude", default=ALIAS + "[1m]", fail=True))
+        native = self.launch("magpie_claude", default=DEFAULT_ALIAS + "[1m]")
+        self.assertEqual(native["env"]["ANTHROPIC_MODEL"], DEFAULT_ALIAS + "[1m]")
+
+    def test_claude_invalid_saved_model_and_legacy_ids(self):
+        settings = self.claude_catalogs()
+        for value in ("{", "[]", '{"model":42}', '{"env":{"ANTHROPIC_MODEL":"group/cheap"}}',
+                      '{"model":"anthropic/magpie-4"}'):
+            settings.write_text(value)
+            self.assert_claude_selection([], ["--model", DEFAULT_ALIAS], ["claude"])
+            self.assertEqual(settings.read_text(), value)
+        settings.write_text('{"model":"other/stale"}')
+        for args in (["mcp", "list"], ["--resume", "saved"], ["--", "--model", "literal"]):
+            self.assert_claude_selection(args, ["--model", DEFAULT_ALIAS, *args], ["claude", "raw"])
+        settings.write_text('{"model":"codex/gpt-6.3-astra"}')
+        self.assert_claude_selection([], ["--model", "codex/gpt-6.3-astra"], ["claude", "raw"])
+        self.response.write_text(json.dumps({"data": [{"id": KEY}]}) + "200")
+        self.assertIn("Gateway Key", self.launch("magpie_claude", fail=True))
+
+    def test_claude_raw_catalog_failure_stops_launch(self):
+        settings = self.claude_catalogs()
+        log = self.bins / "requests"
+        for source, args, default in (
+            ("settings", [], ""),
+            ("--model", ["--model", "group/cheap"], ""),
+            ("MAGPIE_MODEL", [], "group/cheap"),
+        ):
+            settings.write_text(json.dumps({"model": "group/cheap" if source == "settings" else ALIAS}))
+            for response in ("bad response500", "invalid json200"):
+                with self.subTest(source=source, response=response):
+                    self.response.write_text(response)
+                    log.write_text("")
+                    error = self.launch("magpie_claude", *args, default=default, fail=True)
+                    self.assertEqual(log.read_text().splitlines(), ["claude", "raw"])
+                    self.assertIn("Cannot verify the legacy raw model ID", error)
+                    self.assertIn("Refusing to switch models automatically", error)
+
+    def test_claude_explicit_model_precedence_across_catalogs(self):
+        settings = self.claude_catalogs()
+        settings.write_text('{"model":"group/cheap"}')
+        for args, default, chosen, requests in (
+            (["--model", ALIAS], "missing", ALIAS, ["claude"]),
+            (["--model", ALIAS + "[1M]"], "missing", ALIAS + "[1M]", ["claude"]),
+            ([], ALIAS + "[1m]", ALIAS + "[1m]", ["claude"]),
+            (["--model=codex/gpt-6.3-astra"], ALIAS, "codex/gpt-6.3-astra", ["claude", "raw"]),
+            ([], ALIAS, ALIAS, ["claude"]),
+            ([], "codex/gpt-6.3-astra", "codex/gpt-6.3-astra", ["claude", "raw"]),
+        ):
+            native = self.assert_claude_selection(args, args, requests, default)
+            for env in (native["env"], json.loads(native["args"][1])["env"]):
+                self.assertEqual(env["ANTHROPIC_MODEL"], chosen)
+        for args in (["--model"], ["--model="], ["--model", "Astra"], ["--model=anthropic/magpie-4"]):
+            self.assertIn("Magpie model", self.launch("magpie_claude", *args, default=ALIAS, fail=True))
+        self.assertIn("Unknown Magpie", self.launch("magpie_claude", default="missing", fail=True))
 
     def test_claude_gateway_model_discovery(self):
         key = "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"
