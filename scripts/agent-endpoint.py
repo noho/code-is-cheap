@@ -350,11 +350,13 @@ def magpie_bypass(host):
     return bypass
 
 
-def magpie_model(runtime, root, gateway_key, explicit="", *, native=False):
-    """Preflight the selected gateway. Codex fetches its own full catalog."""
+def magpie_catalog(runtime, root, gateway_key, *, raw=False):
     claude = runtime == "claude"
     url = root + ("/v1/models" if claude else "/v1/codex/models")
     headers = b"anthropic-version: 2023-06-01\n" if claude else b"x-openai-actor-authorization: magpie\n"
+    if claude and not raw:
+        # Magpie serves the IDs used by /model only to Claude Code clients.
+        headers += b"User-Agent: claude-cli/2.1.358 (external, cli)\n"
     token = gateway_key or (MAGPIE_CLAUDE_MARKER if claude else "")
     if token:
         headers += f"Authorization: Bearer {token}\n".encode("ascii")
@@ -385,18 +387,54 @@ def magpie_model(runtime, root, gateway_key, explicit="", *, native=False):
             if supported[name] and row.get("visibility", "list" if claude else None) == "list":
                 visible[name] = row.get("priority", float("inf"))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RecursionError):
+        if claude and raw:
+            raise NativeExecError(
+                "Cannot verify the legacy raw model ID because the regular Magpie model list "
+                "could not be read. Refusing to switch models automatically."
+            ) from None
         raise NativeExecError("Cannot read the Magpie model list. Check that Magpie is running, "
                               "the address is reachable and the Gateway Key is valid.") from None
     if gateway_key and any(gateway_key in name for name in supported):
         raise NativeExecError("Unsafe Magpie model list. A model ID contains the Gateway Key.")
+    return supported, visible
+
+
+def saved_magpie_claude_model():
+    directory = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        settings = read_json((directory / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    model = settings.get("model") if isinstance(settings, dict) else None
+    return model if isinstance(model, str) else None
+
+
+def magpie_model(runtime, root, gateway_key, explicit="", *, native=False, user_settings=True):
+    """Preflight the selected gateway. Codex fetches its own full catalog."""
+    supported, visible = magpie_catalog(runtime, root, gateway_key)
     if native:
         # Explicit native model flags win even if MAGPIE_MODEL is stale.
         return None
     model = explicit or os.environ.get("MAGPIE_MODEL")
+    lookup = model
+    if runtime == "claude":
+        saved = saved_magpie_claude_model() if not model and user_settings else None
+        lookup = model or saved
+        if lookup and lookup not in supported:
+            # Claude may save a context suffix. Use the base ID only for validation.
+            alias = re.fullmatch(r"(anthropic/magpie-[0-9]+)(?:\[1[mM]\])?", lookup)
+            if alias:
+                lookup = alias.group(1)
+            else:
+                # Check legacy IDs verbatim. Only the Claude list supplies defaults.
+                supported, _ = magpie_catalog(runtime, root, gateway_key, raw=True)
+        if saved and supported.get(lookup):
+            # Pass the original choice via --model so project settings cannot override it.
+            return saved
     if model:
-        if model not in supported:
+        if lookup not in supported:
             raise NativeExecError("Unknown Magpie model. Check --model or MAGPIE_MODEL against the gateway list.")
-        if not supported[model]:
+        if not supported[lookup]:
             raise NativeExecError("Unsupported Magpie model. Check --model or MAGPIE_MODEL against the gateway list.")
         return model
     # Stable minimum retains gateway order for ties and Claude's ordered list.
@@ -484,22 +522,34 @@ def magpie_codex(mode, explicit, args, app_home):
 
 def magpie_claude_settings(args):
     explicit = ""
+    sources = "user"
     for index, arg in enumerate(args):
         if arg == "--":
             break
-        if arg.split("=", 1)[0] == "--settings":
+        option, equals, value = arg.partition("=")
+        if option == "--settings":
             raise NativeExecError("magpie_claude manages --settings for credential isolation")
-        if arg == "--model" and index + 1 < len(args):
-            explicit = args[index + 1]
-        elif arg.startswith("--model="):
-            explicit = arg.split("=", 1)[1]
+        if option not in ("--model", "--setting-sources"):
+            continue
+        if not equals and index + 1 < len(args):
+            value = args[index + 1]
+        if option == "--setting-sources":
+            sources = value
+        elif not value or value.startswith("-"):
+            raise NativeExecError("Missing Magpie model for --model.")
+        else:
+            explicit = value
     root, key, host = magpie_connection()
     discovery = os.environ.get("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY")
+    model = magpie_model("claude", root, key, explicit, user_settings="user" in sources.split(","))
+    if model and not (explicit or os.environ.get("MAGPIE_MODEL")):
+        args = ["--model", model, *args]
+        model = None
     # Leave /model, effort and model-specific limits to the client and gateway.
     return {
         **magpie_bypass(host),
         "ANTHROPIC_BASE_URL": root,
-        "ANTHROPIC_MODEL": magpie_model("claude", root, key, explicit),
+        **({"ANTHROPIC_MODEL": model} if model else {}),
         "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "0" if discovery == "0" else "1",
         # Claude can load these from settings.json after environment scrubbing.
         "ANTHROPIC_API_KEY": "",
@@ -510,7 +560,7 @@ def magpie_claude_settings(args):
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "CLAUDE_CODE_DISABLE_QUOTA_CHECK": "1",
         "DISABLE_NON_ESSENTIAL_MODEL_CALLS": "1",
-    }, key or MAGPIE_CLAUDE_MARKER
+    }, key or MAGPIE_CLAUDE_MARKER, args
 
 
 def claude_connection_settings(provider, compact_window, max_context, api_timeout):
@@ -587,7 +637,7 @@ def launch_claude(provider, args, compact_window, max_context, api_timeout, full
         }
     }
     if provider == "magpie":
-        settings, token = magpie_claude_settings(args)
+        settings, token, args = magpie_claude_settings(args)
         env = {name: val for name, val in env.items()
                if not name.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SUBAGENT_MODEL"))
                and name != "CLAUDE_CODE_EFFORT_LEVEL"}
