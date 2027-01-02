@@ -1,7 +1,8 @@
 # Shared provider registry for every managed Codex profile. Keep each gateway
 # under a distinct ID: a resumed thread may need to resolve any earlier provider
 # before the newly selected model card takes effect.
-# Keep retired IDs with their last usable routes: removing an ID breaks resume
+# Never alias mpgate to magpie: Magpie rewrites threads with that ID (yetone/magpie#12190).
+# Otherwise keep retired IDs with their last usable routes: removing an ID breaks resume
 # for sessions that recorded it, even when a new profile selects another model.
 
 [model_providers.deepseek]
@@ -34,7 +35,7 @@ base_url = "http://127.0.0.1:8801/coding/v1"
 wire_api = "responses"
 requires_openai_auth = false
 
-[model_providers.magpie]
+[model_providers.mpgate]
 name = "Magpie"
 base_url = "https://magpie.invalid/v1"
 model_catalog_url = "https://magpie.invalid/v1/codex/models"

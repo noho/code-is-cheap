@@ -33,6 +33,20 @@ spec.loader.exec_module(sync_providers)
 
 
 class ProviderRegistryTests(unittest.TestCase):
+    def test_magpie_profile_has_distinct_six_byte_provider_and_no_alias(self):
+        providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
+        card = tomllib.loads((ROOT / "codex-agent/profiles/magpie/config.toml").read_text())
+        self.assertEqual(card, {"model_provider": "mpgate"})
+        self.assertEqual(len(card["model_provider"].encode("ascii")), 6)
+        self.assertNotIn("magpie", providers)
+        self.assertEqual(providers["mpgate"]["http_headers"], {"x-openai-actor-authorization": "magpie"})
+        foreign = '[model_providers.magpie]\nname = "foreign"\n'
+        upgraded = sync_providers.compose(foreign, REGISTRY.read_text())
+        self.assertTrue(upgraded.startswith(foreign))
+        self.assertEqual(tomllib.loads(upgraded)["model_providers"], providers | {"magpie": {"name": "foreign"}})
+        with self.assertRaisesRegex(ValueError, "already owned"):
+            sync_providers.compose(foreign.replace("magpie", "mpgate"), REGISTRY.read_text())
+
     def test_every_card_resolves_to_one_shared_gateway(self) -> None:
         providers = tomllib.loads(REGISTRY.read_text())["model_providers"]
         for card in (ROOT / "codex-agent/profiles").glob("*/config.toml"):
@@ -51,7 +65,7 @@ class ProviderRegistryTests(unittest.TestCase):
         registry_ports = [
             urlsplit(provider["base_url"]).port
             for provider_id, provider in providers.items()
-            if provider_id not in {"magnitude", "magpie"}
+            if provider_id not in {"magnitude", "mpgate"}
         ]
         route_ports = [route["port"] for route in routes]
         self.assertEqual(len(providers), 16)
@@ -262,7 +276,7 @@ class ProviderRegistryTests(unittest.TestCase):
         for card in (ROOT / "codex-agent/profiles").glob("*/config.toml"):
             data = tomllib.loads(card.read_text())
             provider_id = data.get("model_provider", "openai")
-            if provider_id in {"openai", "magnitude", "magpie"}:
+            if provider_id in {"openai", "magnitude", "mpgate"}:
                 continue
             with self.subTest(card=card.parent.name):
                 provider = providers[provider_id]
@@ -368,20 +382,44 @@ class ProviderRegistryTests(unittest.TestCase):
             self.assertIn("end precedes start", bad.stderr)
             self.assertEqual(link.read_text(), inverted)
 
+    def test_other_app_leaves_private_routes_and_refuses_mpgate_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base, out = root / "base.toml", root / "app.toml"
+            private = '[model_providers.magpie]\nname = "local"\n[model_providers.other]\nname = "mine"\n'
+            shared = '[model_providers.magpie]\nname = "shared"\n'
+            base.write_text(sync_providers.compose(shared, REGISTRY.read_text()))
+            cmd = [sys.executable, str(COMPOSE), "--base", str(base), "--card",
+                   str(ROOT / "codex-agent/profiles/gpt-6-sol/config.toml"), "--out", str(out)]
+            out.write_text(private)
+            subprocess.run(cmd, check=True, capture_output=True)
+            providers = tomllib.loads(out.read_text())["model_providers"]
+            self.assertEqual(providers["magpie"], {"name": "local"})
+            self.assertEqual(providers["other"], {"name": "mine"})
+            self.assertIn("mpgate", providers)
+            conflict = private + '[model_providers.mpgate]\nname = "user"\n'
+            out.write_text(conflict)
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertEqual(out.read_text(), conflict)
+
     def test_existing_app_home_gets_new_provider_registry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             base = root / "base.toml"
             card = root / "hy.config.toml"
             out = root / "app.toml"
-            base.write_text(sync_providers.compose('model = "gpt-6-sol"\n', REGISTRY.read_text()))
             card.write_text('model = "hy4"\nmodel_provider = "hy"\n')
             out.write_text('model = "old"\n\n[desktop]\nstate = "keep"\n')
-            subprocess.run([sys.executable, str(COMPOSE), "--base", str(base), "--card", str(card), "--out", str(out)], check=True, capture_output=True)
-            data = tomllib.loads(out.read_text())
-            self.assertEqual(data["model"], "hy4")
-            self.assertEqual(data["desktop"]["state"], "keep")
-            self.assertIn("hy", data["model_providers"])
+            cmd = [sys.executable, str(COMPOSE), "--base", str(base), "--card", str(card), "--out", str(out)]
+            for url in ("https://old.invalid/v1", "https://new.invalid/v1"):
+                shared = f'model = "gpt-6-sol"\n[model_providers.corp]\nbase_url = "{url}"\n'
+                base.write_text(sync_providers.compose(shared, REGISTRY.read_text()))
+                subprocess.run(cmd, check=True, capture_output=True)
+                data = tomllib.loads(out.read_text())
+                self.assertEqual(data["model"], "hy4")
+                self.assertEqual(data["desktop"]["state"], "keep")
+                self.assertIn("hy", data["model_providers"])
+                self.assertEqual(data["model_providers"]["corp"]["base_url"], url)
 
     def test_subscription_app_composition_preserves_policy_state_and_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

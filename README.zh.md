@@ -505,13 +505,24 @@ App 的 `env_key` 为 `MAGPIE_API_KEY_<sha256>`，摘要仅由去掉末尾斜杠
 在 macOS 上，ChatGPT 从 `open` 的进程环境继承该变量。给 `--env` 只传变量名会清空该变量。
 密钥不会写入启动参数、日志、TOML 或父 shell。
 切换网关或密钥前，请先退出由 `magpie_codex_app` 启动的 ChatGPT 桌面实例，更新 `endpoints.json` 后再重新启动该实例。Magpie 网关保持运行即可。
-所有模型共用 `magpie` provider。
+所有 Magpie 模型共用 Codex 内部 provider ID `mpgate`。
 CLI 共用 `~/.codex`。所有 Magpie App 模型共用 `~/.codex-agent/app-data/magpie/home`，
 与 CLI 和 Business 各自独立。
 
+**从旧版升级。** Magpie 0.1.8185 启动时可能将标记为 `magpie` 的会话改回 `openai`。
+在 Codex 0.180.0 上，`/resume` 可能因此连到错误的 ChatGPT 服务，显式指定会话 ID 时也可能报错
+（[上游问题 #12190](https://github.com/yetone/magpie/issues/12190)）。
+请运行上文的两个同步脚本并重新加载 shell。`-p magpie`、`magpie.config.toml`、私有连接名 `magpie`、
+模型 ID 和 actor 请求头均保持不变，Claude 不受影响。同步只更新有效旧卡中的 provider ID，保留已保存的偏好。
+专用 App 下次启动时会替换可确认由启动器生成的旧路由。若路由归属不明或模型卡存在冲突，升级会中止并保留原配置供检查。
+
+安装和同步均不修改历史记录，也不提供受管的 `magpie` 别名。受影响的旧会话需另行离线修复，
+先备份，再逐条核实会话确实来自 Magpie。`mpgate`、`magpie` 和 `openai` 均为六个 ASCII 字节，
+便于定向修复时保持字节偏移。切勿批量改写所有 `openai` 会话。
+
 网关不可用时请手动启动并重试。静态 `model_catalog_json` 应放在对应的 profile 中，
 共享配置中的静态目录会阻止 Magpie CLI 启动。Codex CLI 和 App 启动器在获取模型列表前会核对 Magpie provider 是否与受管注册表一致。
-同步不会覆盖受管块外已有的 `model_providers.magpie`。
+同步保留用户自定义的 `model_providers.magpie`。受管块外已有 `model_providers.mpgate` 时，同步会报错退出。
 
 升级时，`sync-agent-tools.sh` 仅在旧版历史修复工具为独立普通文件且 SHA-256 校验值与仓库旧版完全一致时删除它。
 已修改的文件、软链接、硬链接、会话记录和已有备份均保留。
@@ -749,12 +760,12 @@ runner 的 `sol` 和 `astra` 别名仍选择各自默认 high provider。
 
 模型卡只承载模型差量（model、`model_provider`、reasoning effort、上下文/compact 窗口、`web_search`、
 `model_catalog_json`）。十六个第三方网关定义集中在 `codex-agent/model-providers.toml`，同步时作为带标记的块
-写入共享 base，使恢复会话时可以解析历史 provider。`glm-flash`、`kimi-flash`、`mimo-fast`、`mimo-flash`、`qwen-flash`、`hy-flash` 和 `minimax-flash` 各有独立 provider ID 与 shim 端口。旧会话使用的共用 `glm`、`mimo`、`qwen`、`hy` 或 `minimax` ID 无法识别其创建时的具体变体；这些 ID 保留普通主 provider 路由。退役的 provider ID 也要在注册表中保留最后可用的路由；
-删除 ID 会让记录该 ID 的历史会话无法恢复。政策（沙箱、审批、env 策略、`service_tier` 等）与 Codex 本体和
+写入共享 base，使恢复会话时可以解析历史 provider。`glm-flash`、`kimi-flash`、`mimo-fast`、`mimo-flash`、`qwen-flash`、`hy-flash` 和 `minimax-flash` 各有独立 provider ID 与 shim 端口。旧会话使用的共用 `glm`、`mimo`、`qwen`、`hy` 或 `minimax` ID 无法识别其创建时的具体变体；这些 ID 保留普通主 provider 路由。通常应保留退役 provider ID 的最后可用路由，以便恢复旧会话。
+[Magpie 的 ID 冲突](#magpie-交互启动) 是例外，旧 ID 不保留别名。政策（沙箱、审批、env 策略、`service_tier` 等）与 Codex 本体和
 ChatGPT 桌面端写入的机器本地状态（`[projects.*]` trust、`[hooks.state]`、`[mcp_servers.*]`、`[plugins.*]`、
 `[marketplaces.*]`、`[tui.*]`、`[desktop]` 以及 `notify` 等根键）都留在共享 home 的 base `config.toml` 里。
-同步脚本只更新带标记的 provider 块；若相同 ID 已在块外定义，则报错而不覆盖。模型卡是纯产物，
-同步时整文件覆盖。要给单个模型改设置，改仓库里那张卡再同步即可
+同步脚本只更新带标记的 provider 块；若相同 ID 已在块外定义，则报错而不覆盖。
+同步时保留 Magpie 模型卡中的偏好，其他受管模型卡整文件覆盖。要给单个模型改设置，改仓库里那张卡再同步即可
 （layering 让卡上的键压过 base）。
 
 `model-catalogs/<id>.json` 仍是**生成型产物，不入仓库**。十个云端 profile 使用按字节校验的

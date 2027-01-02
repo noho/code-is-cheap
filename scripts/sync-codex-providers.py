@@ -21,6 +21,32 @@ START = "# BEGIN code-is-cheap managed model providers"
 END = "# END code-is-cheap managed model providers"
 
 
+def stage_magpie_card(installed: Path, staged: Path, endpoint) -> None:
+    """Only edit the staged copy. Publication and rollback belong to the sync script."""
+    endpoint.validate_magpie_card(tomllib.loads(staged.read_text()))
+    try:
+        info = installed.lstat()
+    except FileNotFoundError:
+        return
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("expected an independent card")
+    original = installed.read_bytes().decode()
+    card = tomllib.loads(original)
+    legacy = card.get("model_provider") == "magpie"
+    endpoint.validate_magpie_card(card, legacy=legacy)
+    if legacy:
+        # Preserve comments, quoting, line endings and all unrelated preferences.
+        result = re.sub(
+            r"""(?m)^([ \t]*(?:model_provider|"model_provider"|'model_provider')[ \t]*=[ \t]*["'])magpie(?=["'])""",
+            r"\g<1>" + endpoint.MAGPIE_ID, original, count=1,
+        )
+        if tomllib.loads(result) != card | {"model_provider": endpoint.MAGPIE_ID}:
+            raise ValueError("ambiguous provider assignment")
+    else:
+        result = original
+    staged.write_bytes(result.encode())
+
+
 def compose(base_text: str, registry_text: str) -> str:
     registry = tomllib.loads(registry_text)
     providers = registry.get("model_providers")
@@ -57,6 +83,7 @@ def main() -> int:
     ap.add_argument("--base", required=True, type=Path)
     ap.add_argument("--registry", required=True, type=Path)
     ap.add_argument("--magnitude-base-url", help="User-owned Magnitude endpoint")
+    ap.add_argument("--stage-magpie-card", type=Path, help="Magpie card in the private conversion staging directory")
     args = ap.parse_args()
 
     base = args.base
@@ -68,13 +95,23 @@ def main() -> int:
     try:
         original = base.read_text() if existed else ""
         registry_text = args.registry.read_text()
-        if args.magnitude_base_url is not None:
+        if args.magnitude_base_url is not None or args.stage_magpie_card:
             # This script can also be called directly. Apply the same URL
             # boundary as the launcher before writing a shared registry.
             helper = Path(__file__).resolve().with_name("agent-endpoint.py")
             spec = importlib.util.spec_from_file_location("sync_endpoint", helper)
             endpoint = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(endpoint)
+        if args.stage_magpie_card:
+            try:
+                registry = tomllib.loads(registry_text)
+                endpoint.validate_magpie_template(registry)
+                if "magpie" in registry["model_providers"]:
+                    raise ValueError("obsolete managed alias")
+                stage_magpie_card(base.with_name("magpie.config.toml"), args.stage_magpie_card, endpoint)
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
+                ap.error("Invalid Magpie registry or magpie.config.toml. Check the provider and catalog settings.")
+        if args.magnitude_base_url is not None:
             endpoint.validate_magnitude_url(args.magnitude_base_url, "codex")
             active = False
             count = 0
