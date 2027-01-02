@@ -543,13 +543,28 @@ On macOS, ChatGPT inherits the variable from `open`. Passing just its name to `-
 The key stays out of launcher arguments, logs, TOML and the parent shell.
 Before switching gateways or keys, quit the ChatGPT desktop instance launched by `magpie_codex_app`.
 Update `endpoints.json` and relaunch the instance. Leave the Magpie gateway running.
-All models share provider `magpie`. CLI sessions use `~/.codex`. All Magpie App models share
+All Magpie models use the internal Codex provider `mpgate`. CLI sessions use `~/.codex`. All Magpie App models share
 `~/.codex-agent/app-data/magpie/home`, separate from the CLI and Business.
+
+**Upgrading from the old provider.** Magpie 0.1.8185 can move threads recorded as `magpie` back
+to `openai` at startup. With Codex 0.180.0, `/resume` can then use the wrong ChatGPT service
+or fail with an explicit session ID ([upstream issue #12190](https://github.com/yetone/magpie/issues/12190)).
+Run both sync commands above and reload your shell. Keep `-p magpie`, `magpie.config.toml`,
+the `magpie` connection, model IDs and actor header unchanged. Claude is unaffected.
+Sync updates only the old provider assignment in a valid Magpie card and preserves saved preferences.
+On the next launch, the dedicated App replaces its recognized generated route. Ambiguous routes
+or conflicting cards stop the upgrade so you can inspect the original configuration.
+
+Installation and sync leave saved history untouched. There is no managed `magpie` alias.
+Existing affected sessions need separate offline repair after backup and verification of their
+Magpie origin. The six ASCII bytes in `mpgate` match the length of both former IDs, allowing a
+targeted repair to preserve byte offsets. Never relabel all `openai` threads.
 
 If the gateway is unavailable, start it manually and retry. Keep static `model_catalog_json`
 settings in their owning profiles. A shared static catalog blocks the Magpie CLI launch.
 Codex CLI and App launchers check the Magpie provider against the managed registry before discovery.
-Sync refuses to overwrite an existing `model_providers.magpie` outside its managed block.
+Sync preserves user-defined `model_providers.magpie` tables and refuses an existing
+`model_providers.mpgate` outside its managed block.
 
 On upgrade, `sync-agent-tools.sh` removes the obsolete history repair tool only if it is a
 standalone regular file matching the repository's previous SHA-256 checksum. Modified files,
@@ -812,13 +827,14 @@ Model cards carry only model deltas (model, `model_provider`, reasoning effort, 
 `web_search`, `model_catalog_json`). The sixteen third-party gateway definitions live in
 `codex-agent/model-providers.toml`; sync installs them as a marked block in the shared base config so resume can
 resolve a provider used earlier in the same conversation. `glm-flash`, `kimi-flash`, `mimo-fast`, `mimo-flash`, `qwen-flash`, `hy-flash`, and `minimax-flash` each have a distinct provider ID and shim port. Legacy sessions recorded with the shared `glm`, `mimo`, `qwen`, `hy`, or `minimax` IDs cannot identify which variant created them; those IDs retain the normal main provider routes.
-Keep retired provider IDs in the registry with their last usable routes; deleting an ID breaks resume for sessions that recorded it.
+Normally keep retired provider IDs with their last usable routes so old sessions can resume.
+The [Magpie collision](#interactive-magpie) requires retiring the old ID without an alias.
 Policy (sandbox, approvals, shell environment
 policy, `service_tier`, …) and the per-machine state Codex itself and the ChatGPT desktop app write —
 `[projects.*]` trust entries, `[hooks.state]`, `[mcp_servers.*]`, `[plugins.*]`, `[marketplaces.*]`,
 `[tui.*]`, `[desktop]`, and root-level keys such as `notify` — stay in the shared home's base `config.toml`.
 The sync script changes only its marked provider block and refuses to overwrite a matching provider ID outside it.
-Cards are pure artifacts and are overwritten wholesale on sync. To change
+Sync preserves Magpie card preferences and replaces the other managed cards in full. To change
 one model's setting, edit its card in the repo and re-sync (layering makes card keys win over base).
 
 `model-catalogs/<id>.json` remain **generated, untracked outputs**. Ten cloud profiles

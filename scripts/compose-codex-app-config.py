@@ -19,7 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -82,27 +82,49 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
     _, shared_sections = split_sections(shared_text)
 
     if magpie_model is not None:
-        card = tomllib.loads(card_text)
-        if (not magpie_model or card.get("model_provider") != "magpie"
-                or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)):
-            raise ValueError("expected the Magpie card and a selected model")
+        # Use the launcher's exact card, origin and auth contract, including when
+        # re-reading the shared config after gateway discovery.
+        helper = Path(__file__).resolve().with_name("agent-endpoint.py")
+        spec = importlib.util.spec_from_file_location("app_endpoint", helper)
+        endpoint = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(endpoint)
+        endpoint.validate_magpie_card(tomllib.loads(card_text))
+        shared, _ = endpoint.magpie_registry(shared_text)
+        provider_id = endpoint.MAGPIE_ID
         expected = json.loads(magpie_route or "{}")
-        if (not isinstance(expected, dict) or not isinstance(expected.get("base_url"), str)
-                or not expected["base_url"].endswith("/v1")
-                or expected.get("model_catalog_url") != expected["base_url"] + "/codex/models"):
-            raise ValueError("expected a public Magpie route")
-        root = expected["base_url"].removesuffix("/v1")
-        if ("env_key" in expected
-                and expected["env_key"] != "MAGPIE_API_KEY_" + hashlib.sha256(root.encode()).hexdigest()):
-            raise ValueError("expected a gateway-specific Magpie environment variable")
-        # Replace the entire previous route, including old auth and nested tables.
-        section = "model_providers.magpie"
-        base_sections = {k: v for k, v in base_sections.items() if not k.startswith(section + ".")}
+        endpoint.validate_magpie_app_route(expected)
+        if not magpie_model:
+            raise ValueError("expected a selected model")
+
+        # Only a dedicated App's selected, generated route may be retired or
+        # refreshed. Never infer ownership from the table name alone.
+        previous = tomllib.loads(base_text)
+        routes = previous.setdefault("model_providers", {})
+        if not bootstrap:
+            selected = previous.get("model_provider")
+            legacy = routes.get("magpie")
+            if (selected != "magpie" and isinstance(legacy, dict)
+                    and legacy.get("http_headers") == endpoint.MAGPIE_PROVIDER["http_headers"]
+                    and legacy != shared["model_providers"].get("magpie")):
+                raise ValueError("unselected legacy Magpie route")
+            if selected == "magpie":
+                if provider_id in routes or not isinstance(previous.get("model"), str) or not previous["model"]:
+                    raise ValueError("ambiguous Magpie App providers")
+                endpoint.validate_magpie_app_route(routes.pop("magpie"))
+                del base_sections["model_providers.magpie"]
+            elif provider_id in routes:
+                if selected != provider_id:
+                    raise ValueError("conflicting Magpie App provider")
+                endpoint.validate_magpie_app_route(routes[provider_id])
+            elif selected == provider_id:
+                raise ValueError("missing Magpie App provider")
+
+        section = f"model_providers.{provider_id}"
         options = {k: json.dumps(expected[k]) for k in ("base_url", "model_catalog_url", "env_key") if k in expected}
         shared_sections[section] = apply_scalars(shared_sections[section], options)
         # The CLI's saved model, effort and UI preferences belong to its own home.
         card_sections = {}
-        overrides = {"model_provider": '"magpie"', "model": json.dumps(magpie_model, ensure_ascii=False)}
+        overrides = {"model_provider": json.dumps(provider_id), "model": json.dumps(magpie_model, ensure_ascii=False)}
         # These inherited scalar overrides shadow the provider's live catalog.
         stale = {"model_catalog_json", "model_catalog_url", "model_context_window", "model_auto_compact_token_limit"}
         if bootstrap:
@@ -112,6 +134,14 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
     else:
         card_header, card_sections = split_sections(card_text)
         overrides = scalar_overrides(card_header)
+        if "model_providers.mpgate" in shared_sections:
+            # Other App homes get the inert registry template. A new managed
+            # ID must not displace an existing private route in those homes.
+            shared_routes = tomllib.loads(shared_text)["model_providers"]
+            local_routes = tomllib.loads(base_text).get("model_providers", {})
+            if ("mpgate" in tomllib.loads(card_text).get("model_providers", {})
+                    or ("mpgate" in local_routes and local_routes["mpgate"] != shared_routes["mpgate"])):
+                raise ValueError("conflicting model_providers.mpgate in App configuration")
     if magnitude_options:
         options = tomllib.loads(magnitude_options)
         allowed = {"model", "model_context_window", "model_auto_compact_token_limit",
@@ -127,6 +157,10 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
     header = apply_scalars(base_header, overrides)
     for name, body in shared_sections.items():
         if name.startswith("model_providers."):
+            # A private magpie route (including subtables) belongs to its home.
+            # Never reintroduce the retired alias during a legacy upgrade.
+            if "magpie" in tomllib.loads(f"[{name}]")["model_providers"]:
+                continue
             base_sections[name] = body
     for name, body in card_sections.items():
         if name.startswith("model_providers."):
@@ -142,10 +176,13 @@ def compose_text(shared_text: str, base_text: str, card_text: str, card_name: st
     if magpie_model is not None:
         # Quoted keys or commented table headers can evade the textual replacement.
         actual = tomllib.loads(text)
-        provider = actual["model_providers"]["magpie"]
-        if (actual.get("model_provider") != "magpie" or actual.get("model") != magpie_model
-                or stale.intersection(actual) or provider != expected
-                or provider["supports_websockets"] is not False or provider["requires_openai_auth"] is not False):
+        routes.update({k: v for k, v in shared["model_providers"].items() if k != "magpie"})
+        routes[provider_id] = expected
+        for key in stale:
+            previous.pop(key, None)
+        previous.update(model_provider=provider_id, model=magpie_model)
+        endpoint.validate_magpie_app_route(actual["model_providers"][provider_id])
+        if actual != previous:
             raise ValueError("unsafe Magpie App configuration")
     return text
 
@@ -261,6 +298,11 @@ def main() -> int:
     shared_path = Path(args.base)
     if not shared_path.is_file():
         ap.error(f"shared base config missing: {shared_path}; run sync-codex-agent.sh")
+    if args.magpie_model is not None:
+        relative = ".codex-agent/app-data/magpie/home/config.toml"
+        if (out_path != Path.home() / relative or out_path.resolve() != Path.home().resolve() / relative
+                or out_path.resolve() == shared_path.resolve()):
+            ap.error("Expected the dedicated Magpie App home.")
     shared_text = shared_path.read_text()
     bootstrap = not out_path.exists()
     base_text = shared_text if bootstrap else out_path.read_text()
@@ -269,9 +311,9 @@ def main() -> int:
     try:
         text = compose_text(shared_text, base_text, card_text, args.card, args.magnitude_options, args.magpie_model,
                             magpie_route=args.magpie_route, bootstrap=bootstrap)
-    except (ValueError, KeyError, TypeError, RecursionError) as exc:
+    except (ValueError, KeyError, TypeError, RecursionError, OSError, AttributeError) as exc:
         if args.magpie_model is not None:
-            ap.error("Cannot safely compose Magpie App configuration.")
+            ap.error("Cannot safely compose Magpie App configuration. Run sync-agent-tools.sh and sync-codex-agent.sh.")
         ap.error(str(exc))
     if args.magnitude_options:
         tomllib.loads(text)

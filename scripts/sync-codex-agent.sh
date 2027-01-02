@@ -14,7 +14,7 @@ set -euo pipefail
 # 共享 home ~/.codex（真目录——桌面 app 沙箱拒绝路径中的 symlink 成分）的 base
 # config.toml 是机器本地运行时状态（政策、[projects.*] trust、[hooks.state]、app 写入的
 # [mcp_servers.*]/[plugins.*]/[marketplaces.*]/[tui.*]/[desktop] 及 notify 等根键），
-# 模型卡只含模型差量、整文件覆盖即可，无需合并。
+# Magpie 卡保留 Codex 写入的偏好，只升级 provider ID。其余模型卡整文件覆盖。
 # 本脚本只通过 sync-codex-providers.py 更新 base config 中有明确标记的
 # [model_providers.*] 注册表；其它本机设置保持原样。
 #
@@ -145,10 +145,23 @@ recovery_active=true
 python3 "$repo_root/scripts/sync-codex-providers.py" \
   --base "$shared_home/config.toml" \
   --registry "$repo_root/codex-agent/model-providers.toml" \
+  --stage-magpie-card "$stage_dir/cards/magpie.config.toml" \
   --magnitude-base-url "$magnitude_base_url"
 for ((slot=1; slot<${#destinations[@]}; slot++)); do
   src="${sources[slot-1]}"
   dest="${destinations[slot]}"
+  if [[ "$dest" == "$shared_home/magpie.config.toml" ]]; then
+    if [[ "${original_present[slot]}" == true ]]; then
+      if [[ -L "$dest" || ! -f "$dest" ]] || ! cmp -s "${backups[slot]}" "$dest"; then
+        echo "ERROR: Magpie card changed during sync; retry" >&2
+        exit 1
+      fi
+      if cmp -s "$src" "$dest"; then continue; fi
+    elif [[ -e "$dest" || -L "$dest" ]]; then
+      echo "ERROR: Magpie card appeared during sync; retry" >&2
+      exit 1
+    fi
+  fi
   tmp="$dest.tmp.$$"
   attempted+=("$slot")
   install -m 600 "$src" "$tmp"

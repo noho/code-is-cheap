@@ -295,6 +295,9 @@ _codex_agent_require_home() {
   fi
   [[ -r "$codex_home/$agent_id.config.toml" ]] || {
     echo "$agent_id 模型卡未部署：$codex_home/$agent_id.config.toml（跑 scripts/sync-codex-agent.sh）" >&2
+    if [[ "$agent_id" == magpie ]]; then
+      print -u2 -- "Magpie 升级还需运行 ./scripts/sync-agent-tools.sh，再执行 source ~/.zshrc"
+    fi
     return 1
   }
   case "$agent_id" in
@@ -404,6 +407,9 @@ sys.exit(any(base.get(k) != card[k] for k in ("model", "model_reasoning_effort")
   else
     command -v compose-codex-app-config.py >/dev/null 2>&1 || {
       echo "compose-codex-app-config.py 不在 PATH（是否忘了跑 sync-agent-tools.sh？）" >&2
+      if [[ "$agent_id" == magpie ]]; then
+        print -u2 -- "Magpie 升级还需运行 ./scripts/sync-codex-agent.sh，再执行 source ~/.zshrc"
+      fi
       return 1
     }
     local app_home="$user_data/home"

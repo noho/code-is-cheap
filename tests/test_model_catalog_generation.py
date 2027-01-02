@@ -565,7 +565,7 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
         business_bytes = business_config.read_bytes()
         self.assertEqual(auth.read_text(), 'synthetic account')
         self.assertIn('model_reasoning_effort="xhigh"', old_card.read_text())
-        self.assertEqual(tomllib.loads((self.home / 'magpie.config.toml').read_text()), {"model_provider": "magpie"})
+        self.assertEqual(tomllib.loads((self.home / 'magpie.config.toml').read_text()), {"model_provider": "mpgate"})
         self.assertNotIn("magpie", module.DEFAULT_PROFILES)
         self.assertFalse((business / 'magpie.config.toml').exists())
         for profile, model, effort in GPT_PROFILES:
@@ -709,10 +709,80 @@ sys.exit(71 if '/.retired-local.' in sys.argv[-1] else result.returncode)
         (self.root/'native.json').write_text(json.dumps(native))
         done=self.run_sync(); self.assertNotEqual(done.returncode,0); self.assertIn('synthetic parser diagnostic',done.stderr); self.assert_restored()
 
+    def stage_legacy_magpie(self):
+        base = self.home / "config.toml"
+        registry = (self.repo / "codex-agent/model-providers.toml").read_text().replace(
+            "[model_providers.mpgate]", "[model_providers.magpie]")
+        base.write_text(base.read_text() + "\n# BEGIN code-is-cheap managed model providers\n" +
+                        registry + "# END code-is-cheap managed model providers\n")
+        self.snapshot[base] = (base.read_bytes(), 0o640)
+        card = self.home / "magpie.config.toml"
+        card.write_bytes(b"# magpie\r\nmodel_provider = 'magpie'  # keep\r\n"
+                         b'model = "group/magpie"\r\nmodel_reasoning_effort = "high"\r\n'
+                         b'[tui]\r\nscreen_reader_detection_done = true\r\ntheme = "magpie"\r\n')
+        card.chmod(0o600)
+        self.snapshot[card] = (card.read_bytes(), 0o600)
+        return card
+
+    def test_magpie_upgrade_preserves_preferences_current_card_and_history(self):
+        card = self.stage_legacy_magpie()
+        expected = card.read_bytes().replace(b"'magpie'", b"'mpgate'")
+        history = {}
+        for file in ("sessions/fixture.jsonl", "archived_sessions/fixture.jsonl", "state_5.sqlite"):
+            path = self.home / file
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"synthetic magpie openai")
+            history[path] = path.stat().st_mtime_ns
+        app = self.home.parent / ".codex-agent/app-data/magpie/home/config.toml"
+        app.parent.mkdir(parents=True)
+        app.write_text('model_provider = "magpie"\n')
+        first = self.run_sync()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(card.read_bytes(), expected)
+        providers = tomllib.loads((self.home / "config.toml").read_text())["model_providers"]
+        self.assertIn("mpgate", providers)
+        self.assertNotIn("magpie", providers)
+        before = card.stat()
+        second = self.run_sync()
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(card.read_bytes(), expected)
+        self.assertEqual((card.stat().st_ino, card.stat().st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(app.read_text(), 'model_provider = "magpie"\n')
+        for path, timestamp in history.items():
+            self.assertEqual(path.read_bytes(), b"synthetic magpie openai")
+            self.assertEqual(path.stat().st_mtime_ns, timestamp)
+
+    def test_magpie_invalid_and_shadowing_cards_abort_conversion(self):
+        card = self.stage_legacy_magpie()
+        for text in ('model_provider = "other"', 'model_provider = "magpie"\nmodel = false',
+                     'model_provider = "mpgate"\nmodel_catalog_url = "fixture-secret"',
+                     'model_provider = "magpie"\nmodel_catalog_json = "fixture-secret"',
+                     'model_provider = "magpie"\n[model_providers.mpgate]\nname = "fixture-secret"',
+                     'model_provider = "mpgate"\n[tui', 'model = "foreign"'):
+            with self.subTest(text=text):
+                card.write_text(text)
+                self.snapshot[card] = (card.read_bytes(), 0o600)
+                done = self.run_sync()
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("magpie.config.toml", done.stderr)
+                self.assertNotIn("fixture-secret", done.stdout + done.stderr)
+                self.assert_restored()
+
+    def test_magpie_upgrade_rollback_after_card_replacement(self):
+        self.stage_legacy_magpie()
+        self.script("mv", f'''import sys, subprocess
+result = subprocess.run([{shutil.which("mv")!r}, *sys.argv[1:]])
+sys.exit(71 if sys.argv[-1].endswith("/magpie.config.toml") and
+         b"mpgate" in open(sys.argv[-1], "rb").read() else result.returncode)
+''')
+        done = self.run_sync()
+        self.assertEqual(done.returncode, 71, done.stderr)
+        self.assert_restored()
+
     def test_unowned_registry_failure_untouched(self):
         path = self.home / 'config.toml'
         original = path.read_bytes()
-        for provider in ("kimi", "magpie"):
+        for provider in ("kimi", "mpgate"):
             with self.subTest(provider=provider):
                 raw = original + f'\n[model_providers.{provider}]\nname="user-owned"\n'.encode()
                 path.write_bytes(raw)

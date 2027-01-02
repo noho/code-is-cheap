@@ -1672,7 +1672,10 @@ fi
             command = ["bash", str(downloaded), "--no-service"]
             def assert_profiles_installed():
                 magpie = home / ".codex/magpie.config.toml"
-                self.assertEqual(tomllib.loads(magpie.read_text()), {"model_provider": "magpie"})
+                self.assertEqual(tomllib.loads(magpie.read_text()), {"model_provider": "mpgate"})
+                providers = tomllib.loads((home / ".codex/config.toml").read_text())["model_providers"]
+                self.assertNotIn("magpie", providers)
+                self.assertEqual(providers["mpgate"]["http_headers"], {"x-openai-actor-authorization": "magpie"})
                 self.assertFalse((home / ".codex/model-catalogs/magpie.json").exists())
                 for profile, model, effort in GPT_PROFILES:
                     card = home / f".codex/{profile}.config.toml"
@@ -1682,6 +1685,7 @@ fi
                                          env=env, capture_output=True, text=True, check=True).stdout.splitlines()
                 self.assertNotIn("gpt-6-astra-xhigh", catalog)
                 self.assertNotIn("magpie", catalog)
+                self.assertNotIn("mpgate", catalog)
                 for profile, _, _ in GPT_PROFILES:
                     self.assertEqual(catalog.count(profile), 1)
                     discovery = subprocess.run(["zsh", "-f", "-c",

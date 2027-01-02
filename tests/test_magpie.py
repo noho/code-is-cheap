@@ -32,8 +32,10 @@ class MagpieTests(unittest.TestCase):
         self.shared = self.home / ".codex"
         self.shared.mkdir()
         self.base = self.shared / "config.toml"
-        self.base.write_text('model = "personal"\nsandbox_mode = "workspace-write"\n' +
-                             (ROOT / "codex-agent/model-providers.toml").read_text())
+        self.base.write_text('model = "personal"\nsandbox_mode = "workspace-write"\n'
+                             '# BEGIN code-is-cheap managed model providers\n' +
+                             (ROOT / "codex-agent/model-providers.toml").read_text() +
+                             '# END code-is-cheap managed model providers\n')
         shutil.copyfile(ROOT / "codex-agent/profiles/magpie/config.toml", self.shared / "magpie.config.toml")
         self.bins = self.home / ".local/bin"
         self.env = dict(HOME=str(self.home), PATH=f"{self.bins}:/usr/bin:/bin",
@@ -123,7 +125,8 @@ print(json.dumps(dict(args=sys.argv[1:], env=env)))
             pos = argv.index("-p")
             route = {}
             while pos >= 2 and argv[pos-2] == "-c":
-                field, value = argv[pos-1].removeprefix("model_providers.magpie.").split("=", 1)
+                self.assertTrue(argv[pos-1].startswith("model_providers.mpgate."))
+                field, value = argv[pos-1].removeprefix("model_providers.mpgate.").split("=", 1)
                 route[field] = json.loads(value)
                 del argv[pos-2:pos]
                 pos -= 2
@@ -242,7 +245,7 @@ print("started")
                 for name in ("CODEX_HOME", "CODEX_SQLITE_HOME", "NO_PROXY", "no_proxy"):
                     self.assertIn(("--env", f"{name}={native['env'][name]}"), flags)
                 self.assertNotIn(KEY, app.read_text())
-                route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
+                route = tomllib.loads(app.read_text())["model_providers"]["mpgate"]
                 self.assertEqual(route["http_headers"], {"x-openai-actor-authorization": "magpie"})
             else:
                 key_name = "MAGPIE_API_KEY"
@@ -261,7 +264,7 @@ print("started")
             self.assertFalse(any(k.startswith("MAGPIE_API_KEY") for k in native["env"]))
             self.assertNotIn("MAGPIE_API_KEY", " ".join(native["args"]))
             self.assertNotIn("Authorization:", json.loads(self.trace.read_text())[1])
-            route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
+            route = tomllib.loads(app.read_text())["model_providers"]["mpgate"]
             self.assertNotIn("env_key", route)
             self.assertEqual(route["base_url"], url + "/v1")
             self.assertNotIn(REMOTE, app.read_text())
@@ -277,7 +280,7 @@ print("started")
         def read_route(env):
             config = Path(env["CODEX_HOME"]) / "config.toml"
             self.assertNotIn(KEY, config.read_text())
-            route = tomllib.loads(config.read_text())["model_providers"]["magpie"]
+            route = tomllib.loads(config.read_text())["model_providers"]["mpgate"]
             return route["base_url"], env.get(route.get("env_key"))
 
         # Keep each open process's environment, deferring its config read until the next publish.
@@ -313,7 +316,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
             else:
                 if command == "magpie_codex_app":
                     app = Path(native["env"]["CODEX_HOME"]) / "config.toml"
-                    route = tomllib.loads(app.read_text())["model_providers"]["magpie"]
+                    route = tomllib.loads(app.read_text())["model_providers"]["mpgate"]
                 else:
                     route = native["route"]
                 self.assertEqual(native["env"][route["env_key"]], "<gateway>")
@@ -349,7 +352,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
 
     def test_cli_cannot_redirect_gateway_or_catalog(self):
         self.configure(REMOTE, KEY)
-        for args in (["-c", 'model_providers.magpie.base_url="https://other.invalid"'],
+        for args in (["-c", 'model_providers.mpgate.base_url="https://other.invalid"'],
                      ["--config=model_catalog_json=other"], ["-cmodel_provider=other"]):
             self.assertIn("manages provider", self.launch("magpie_codex", *args, fail=True))
         self.assertFalse(self.trace.exists())
@@ -392,7 +395,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
         app.parent.mkdir(parents=True)
         app.write_text('[tui]\nkeep = true\n')
         for saved in ("", 'model = "auto/gpt-6-luna"\nmodel_reasoning_effort = "high"\n'):
-            state = 'model_provider = "magpie"\n' + saved + '[tui]\nscreen_reader_detection_done = true\n'
+            state = 'model_provider = "mpgate"\n' + saved + '[tui]\nscreen_reader_detection_done = true\n'
             card.write_text(state)
             self.assertEqual(self.launch("magpie_codex")["args"], ["--model", PREFERRED, "-p", "magpie"])
             self.assertEqual(self.launch("magpie_codex", "resume", "id", default=MODEL)["args"],
@@ -401,7 +404,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
                              ["-p", "magpie", "-m", MODEL])
             self.launch("magpie_codex_app", "--model", MODEL)
             config = tomllib.loads(app.read_text())
-            self.assertEqual((config["model_provider"], config["model"]), ("magpie", MODEL))
+            self.assertEqual((config["model_provider"], config["model"]), ("mpgate", MODEL))
             self.assertEqual(config["tui"], {"keep": True})
             self.assertNotIn("model_reasoning_effort", config)
             self.assertEqual(card.read_text(), state)
@@ -409,24 +412,52 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
 
     def test_shadowing_cards_rejected_before_discovery_or_composition(self):
         card = self.shared / "magpie.config.toml"
-        out = self.home / "app.toml"
+        out = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        out.parent.mkdir(parents=True)
         out.write_text('model = "keep"\n')
-        provider = 'model_provider = "magpie"\n'
-        for text in ('model_provider = "other"\n', provider + 'model_catalog_json = "/stale"\n',
+        provider = 'model_provider = "mpgate"\n'
+        route = tomllib.loads(self.base.read_text())["model_providers"]["mpgate"]
+        route.update(base_url=ORIGIN + "/v1", model_catalog_url=ORIGIN + "/v1/codex/models")
+        for text in ('model_provider = "other"\n', 'model_provider = "magpie"\n',
+                     provider + 'model_catalog_json = "/stale"\n',
                      provider + 'model_catalog_url = "http://other.invalid"\n',
-                     provider + '[model_providers.magpie]\nbase_url = "http://other.invalid"\n'):
+                     provider + '[model_providers.mpgate]\nbase_url = "http://other.invalid"\n'):
             card.write_text(text)
             for launcher in ("magpie_codex", "magpie_codex_app"):
                 self.assertIn("Magpie profile", self.launch(launcher, fail=True))
             done = subprocess.run([self.bins / "compose-codex-app-config.py", "--base", self.base,
-                                   "--card", card, "--out", out, "--magpie-model", MODEL],
+                                   "--card", card, "--out", out, "--magpie-model", MODEL,
+                                   "--magpie-route", json.dumps(route)],
                                   env=self.env, capture_output=True, text=True)
             self.assertNotEqual(done.returncode, 0)
             self.assertEqual(out.read_text(), 'model = "keep"\n')
         self.assertFalse(self.trace.exists())
 
+    def test_stale_or_mixed_install_fails_before_discovery(self):
+        card = self.shared / "magpie.config.toml"
+        current = self.base.read_text()
+        old = current.replace("model_providers.mpgate", "model_providers.magpie")
+        mixed = current.replace("# END", '[model_providers.magpie]\nname = "stale"\n# END')
+        for registry, provider in ((old, "magpie"), (old, "mpgate"), (current, "magpie"), (mixed, "mpgate")):
+            self.base.write_text(registry)
+            card.write_text(f'model_provider = "{provider}"\n')
+            for launcher in ("magpie_codex", "magpie_codex_app"):
+                error = self.launch(launcher, fail=True)
+                self.assertIn("sync-agent-tools.sh", error)
+                self.assertIn("sync-codex-agent.sh", error)
+        self.assertFalse(self.trace.exists())
+
+    def test_missing_components_have_sync_guidance_before_discovery(self):
+        (self.bins / "compose-codex-app-config.py").unlink()
+        app_error = self.launch("magpie_codex_app", fail=True)
+        (self.shared / "magpie.config.toml").unlink()
+        for error in (app_error, self.launch("magpie_codex", fail=True)):
+            self.assertIn("sync-agent-tools.sh", error)
+            self.assertIn("sync-codex-agent.sh", error)
+        self.assertFalse(self.trace.exists())
+
     def test_incompatible_provider_rejected_before_discovery(self):
-        prefix, route = self.base.read_text().split("[model_providers.magpie]", 1)
+        prefix, route = self.base.read_text().split("[model_providers.mpgate]", 1)
         actor = 'http_headers = { x-openai-actor-authorization = "magpie" }'
         for key, replacement in (
             ('wire_api = "responses"', 'wire_api = "chat"'),
@@ -438,7 +469,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
             (actor, actor + '\nquery_params = { extra = "value" }'),
         ):
             with self.subTest(replacement=replacement):
-                bad = prefix + "[model_providers.magpie]" + route.replace(key, replacement, 1)
+                bad = prefix + "[model_providers.mpgate]" + route.replace(key, replacement, 1)
                 self.base.write_text(bad)
                 for launcher in ("magpie_codex", "magpie_codex_app"):
                     self.assertIn("Magpie profile", self.launch(launcher, fail=True))
@@ -475,10 +506,10 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
             self.assertTrue(any(arg.endswith("new%20work") for arg in result["args"]))
             config = app / "config.toml"
             doc = tomllib.loads(config.read_text())
-            self.assertEqual((doc["model_provider"], doc["model"]), ("magpie", model))
+            self.assertEqual((doc["model_provider"], doc["model"]), ("mpgate", model))
             self.assertEqual(doc["sandbox_mode"], "workspace-write")
             self.assertTrue({"model_catalog_json", "model_catalog_url", "model_context_window"}.isdisjoint(doc))
-            route = doc["model_providers"]["magpie"]
+            route = doc["model_providers"]["mpgate"]
             self.assertEqual(route["model_catalog_url"], ORIGIN + "/v1/codex/models")
             self.assertEqual(route["base_url"], ORIGIN + "/v1")
             self.assertFalse(route["requires_openai_auth"])
@@ -487,8 +518,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
             self.assertFalse((app / "auth.json").exists())
             if not args:
                 self.assertNotIn("model_reasoning_effort", doc)
-                saved = config.read_text().replace('model_provider = "magpie"', 'model_provider = "old"')
-                saved = saved.replace(ORIGIN, "http://stale.invalid")
+                saved = config.read_text().replace(ORIGIN, "http://localhost:1122")
                 config.write_text('model_reasoning_effort = "high"\nmodel_catalog_json = "/stale"\n'
                                   'model_catalog_url = "http://stale.invalid"\n' + saved + '\n[desktop]\nkeep = true\n')
             else:
@@ -496,6 +526,76 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
                 self.assertTrue(doc["desktop"]["keep"])
         self.assertEqual(before, self.base.read_bytes())
         self.assertIn("model_catalog_json", self.launch("magpie_codex", fail=True))
+
+    def test_app_upgrades_only_generated_legacy_route_preserving_private_preferences(self):
+        app = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        self.configure(REMOTE, KEY)
+        self.launch("magpie_codex_app")
+        legacy = app.read_text().replace("mpgate", "magpie")
+        legacy += '\n[model_providers.private]\nname = "app"\n'
+        app.write_text('model_reasoning_effort = "high"\n' + legacy +
+                       '\n[desktop]\nkeep = true\n[tui]\ntheme = "magpie"\n')
+        self.configure(ORIGIN, "")
+        self.launch("magpie_codex_app")
+        current = tomllib.loads(app.read_text())
+        self.assertEqual(current["model_provider"], "mpgate")
+        self.assertNotIn("magpie", current["model_providers"])
+        self.assertNotIn(REMOTE, app.read_text())
+        self.assertNotIn("env_key", current["model_providers"]["mpgate"])
+        self.assertEqual(current["model_providers"]["private"], {"name": "app"})
+        self.assertEqual(current["model_reasoning_effort"], "high")
+        self.assertTrue(current["desktop"]["keep"])
+        self.assertEqual(current["tui"], {"theme": "magpie"})
+        self.launch("magpie_codex_app")
+        self.assertEqual(tomllib.loads(app.read_text()), current)
+
+    def test_existing_app_adds_and_refreshes_shared_custom_provider(self):
+        self.launch("magpie_codex_app")
+        app = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        shared = self.base.read_text()
+        for url in ("https://old.invalid/v1", "https://new.invalid/v1"):
+            self.base.write_text(shared + f'\n[model_providers.corp]\nbase_url = "{url}"\n')
+            self.launch("magpie_codex_app")
+            routes = tomllib.loads(app.read_text())["model_providers"]
+            self.assertEqual(routes["corp"]["base_url"], url)
+            self.assertEqual(routes["mpgate"]["base_url"], ORIGIN + "/v1")
+
+    def test_foreign_magpie_table_is_not_a_managed_alias(self):
+        foreign = '\n[model_providers.magpie]\nname = "personal"\n'
+        self.base.write_text(self.base.read_text() + foreign)
+        self.launch("magpie_codex", "resume", "saved")
+        self.launch("magpie_codex_app")
+        config = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        config.write_text(config.read_text().replace('name = "personal"', 'name = "app"'))
+        self.launch("magpie_codex_app")
+        data = tomllib.loads(config.read_text())
+        self.assertEqual(data["model_provider"], "mpgate")
+        self.assertEqual(data["model_providers"]["magpie"], {"name": "app"})
+        self.assertTrue(self.base.read_text().endswith(foreign))
+
+    def test_app_ambiguous_legacy_or_current_route_never_replaced(self):
+        self.configure(REMOTE, KEY)
+        self.launch("magpie_codex_app")
+        app = self.home / ".codex-agent/app-data/magpie/home/config.toml"
+        current = app.read_text()
+        legacy = current.replace("mpgate", "magpie")
+        for bad in (
+            legacy.replace('name = "Magpie"', 'name = "foreign"'),
+            legacy.replace('authorization = "magpie"', 'authorization = "other"'),
+            legacy.replace("requires_openai_auth = false", "requires_openai_auth = 0"),
+            legacy.replace("supports_websockets = false", "supports_websockets = true"),
+            legacy.replace(app_key_name(REMOTE), "OPENAI_API_KEY"),
+            legacy.replace("/codex/models", "/unexpected"),
+            legacy.replace('model_provider = "magpie"', 'model_provider = "other"'),
+            legacy + '\n[model_providers.magpie.extra]\nkey = "fixture-secret"\n',
+            legacy + '\n[model_providers.mpgate]\nname = "collision"\n',
+            current.replace('name = "Magpie"', 'name = "other"'),
+            current.replace('model_provider = "mpgate"', 'model_provider = "other"'),
+        ):
+            self.assertNotEqual(bad, legacy)
+            app.write_text(bad)
+            self.assertIn("Cannot compose Magpie", self.launch("magpie_codex_app", fail=True))
+            self.assertEqual(app.read_text(), bad)
 
     def test_app_rejects_stale_toml_without_replacing_preferences(self):
         self.configure(REMOTE, KEY)
@@ -507,8 +607,9 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
             ('"model_catalog_json" = "/fixture-secret"\n', ""),
             ("'model_catalog_url' = 'https://fixture-secret'\n", ""),
             ('"model_context_window" = 1234\n', ""),
-            ("", '[model_providers."magpie".query_params]\ntenant = "fixture-secret"\n'),
-            ("", '[model_providers.magpie.env_http_headers] # old\nX = "fixture-secret"\n'),
+            ("", '[model_providers.mpgate.query_params]\ntenant = "old"\n'),
+            ("", '[model_providers."mpgate".query_params]\ntenant = "fixture-secret"\n'),
+            ("", '[model_providers.mpgate.env_http_headers] # old\nX = "fixture-secret"\n'),
         ):
             with self.subTest(header=header, extra=extra):
                 original = header + saved + extra
@@ -517,12 +618,12 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
                 self.assertIn("Cannot compose Magpie", self.launch("magpie_codex_app", fail=True))
                 self.assertEqual(config.read_bytes(), original.encode())
 
-        config.write_text(saved + '[model_providers.magpie.query_params]\ntenant = "old"\n')
+        config.write_text(saved)
         self.launch("magpie_codex_app")
         doc = tomllib.loads(config.read_text())
-        expected = tomllib.loads(self.base.read_text())["model_providers"]["magpie"]
+        expected = tomllib.loads(self.base.read_text())["model_providers"]["mpgate"]
         expected.update(base_url=ORIGIN + "/v1", model_catalog_url=ORIGIN + "/v1/codex/models")
-        self.assertEqual(doc["model_providers"]["magpie"], expected)
+        self.assertEqual(doc["model_providers"]["mpgate"], expected)
         self.assertTrue(doc["desktop"]["keep"])
 
     def test_app_checks_against_the_template_validated_before_discovery(self):
@@ -531,7 +632,7 @@ print('{"models":[{"slug":"auto","visibility":"list"}],"data":[{"id":"auto"}]}20
         before = config.read_bytes()
         self.stub("curl", r'''
 base = Path(__file__).resolve().parents[2] / ".codex/config.toml"
-section = "[model_providers.magpie]"
+section = "[model_providers.mpgate]"
 base.write_text(base.read_text().replace(section, section + '\nquery_params = { tenant = "fixture-secret" }'))
 print('{"models":[{"slug":"auto","visibility":"list"}]}200', end="")
 ''')

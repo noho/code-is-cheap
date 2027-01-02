@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 FIELDS = {"base_url", "upstream_model", "api_key"}
 MAGPIE_CLAUDE_MARKER = "magpie-claude"
 # The static profile must never route an unconfigured client to a gateway.
+MAGPIE_ID = "mpgate"
 MAGPIE_PROVIDER = {
     "name": "Magpie",
     "base_url": "https://magpie.invalid/v1",
@@ -459,23 +460,76 @@ def check_magpie_overrides(args):
             raise NativeExecError("magpie_codex manages provider and catalog settings from endpoints.json.")
 
 
+def validate_magpie_card(card, *, legacy=False):
+    # Codex writes model, effort and TUI preferences back to the active card.
+    if (card.get("model_provider") != ("magpie" if legacy else MAGPIE_ID)
+            or {"model_providers", "model_catalog_json", "model_catalog_url", "profiles", "profile"}.intersection(card)
+            or not isinstance(card.get("tui", {}), dict)
+            or any(not isinstance(card[k], str) or not card[k].strip()
+                   for k in ("model", "model_reasoning_effort") if k in card)):
+        raise ValueError("invalid Magpie card")
+
+
+def validate_magpie_template(base):
+    route = base["model_providers"][MAGPIE_ID]
+    # TOML integers such as 0 compare equal to False in Python.
+    if (route != MAGPIE_PROVIDER or route["supports_websockets"] is not False
+            or route["requires_openai_auth"] is not False):
+        raise ValueError("invalid Magpie provider")
+
+
+def magpie_registry(text):
+    """Select managed routes only. Other shared tables may belong to the user."""
+    start = "# BEGIN code-is-cheap managed model providers"
+    end = "# END code-is-cheap managed model providers"
+    base = tomllib.loads(text)
+    validate_magpie_template(base)
+    if start not in text and end not in text:
+        # A standalone registry does not establish ownership of other tables.
+        return base, {MAGPIE_ID: MAGPIE_PROVIDER}
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) > text.index(end):
+        raise ValueError("invalid registry markers")
+    block = tomllib.loads(text.split(start, 1)[1].split(end, 1)[0])
+    validate_magpie_template(block)
+    if "magpie" in block["model_providers"]:
+        raise ValueError("obsolete managed Magpie alias")
+    return base, block["model_providers"]
+
+
+def validate_magpie_app_route(route):
+    """Recognize only a complete generated App route for one public gateway."""
+    url = route["base_url"]
+    if not isinstance(url, str) or not url.endswith("/v1"):
+        raise ValueError("invalid gateway")
+    root = url.removesuffix("/v1")
+    # Use the same origin and loopback rules as discovery, without a credential.
+    keyed = "env_key" in route
+    validate_magpie({"base_url": root, "api_key": "present" if keyed else ""})
+    expected = MAGPIE_PROVIDER | {"base_url": url, "model_catalog_url": url + "/codex/models"}
+    if keyed:
+        expected["env_key"] = "MAGPIE_API_KEY_" + hashlib.sha256(root.encode()).hexdigest()
+    if (root.endswith("/") or route != expected or route["supports_websockets"] is not False
+            or route["requires_openai_auth"] is not False):
+        raise ValueError("unexpected Magpie App route")
+
+
+MAGPIE_SYNC = "Run ./scripts/sync-agent-tools.sh and ./scripts/sync-codex-agent.sh, then source ~/.zshrc."
+
+
 def magpie_codex(mode, explicit, args, app_home):
-    root, key, host = magpie_connection()
     try:
         home = Path(os.environ["CODEX_HOME"])
-        base = tomllib.loads((home / "config.toml").read_text())
-        card = tomllib.loads((home / "magpie.config.toml").read_text())
-        route = base["model_providers"]["magpie"]
-        # Codex writes model, effort and TUI preferences back to the active card.
-        if (card.get("model_provider") != "magpie"
-                or {"model_providers", "model_catalog_json", "model_catalog_url"}.intersection(card)
-                or route != MAGPIE_PROVIDER
-                # TOML integers such as 0 compare equal to False in Python.
-                or route["supports_websockets"] is not False
-                or route["requires_openai_auth"] is not False):
+        base, _ = magpie_registry((home / "config.toml").read_text())
+        card = home / "magpie.config.toml"
+        info = card.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError
-    except (OSError, KeyError, TypeError, ValueError):
-        raise NativeExecError("Missing or stale Magpie profile. Run ./scripts/sync-codex-agent.sh.") from None
+        validate_magpie_card(tomllib.loads(card.read_text()))
+    except (OSError, KeyError, TypeError, ValueError, RecursionError):
+        raise NativeExecError("Missing or stale Magpie profile. " + MAGPIE_SYNC) from None
+    if mode == "app" and not shutil.which("compose-codex-app-config.py"):
+        raise NativeExecError("Missing Magpie App composer. " + MAGPIE_SYNC)
+    root, key, host = magpie_connection()
     if mode != "app":
         check_magpie_overrides(args)
         if "model_catalog_json" in base or "model_catalog_url" in base:
@@ -501,7 +555,7 @@ def magpie_codex(mode, explicit, args, app_home):
             "--magpie-model", model, "--magpie-route", json.dumps(MAGPIE_PROVIDER | options),
         ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if result.returncode:
-            raise NativeExecError("Cannot compose Magpie App configuration.")
+            raise NativeExecError("Cannot compose Magpie App configuration. " + MAGPIE_SYNC)
         env["CODEX_HOME"] = env["CODEX_SQLITE_HOME"] = app_home
         # Let ChatGPT inherit the key from open's environment. A bare --env name clears it.
         flags = []
@@ -513,7 +567,7 @@ def magpie_codex(mode, explicit, args, app_home):
         pos = args.index("-p")
         flags = ["--model", model] if model else []
         for field, value in options.items():
-            flags.extend(["-c", f"model_providers.magpie.{field}={json.dumps(value)}"])
+            flags.extend(["-c", f"model_providers.{MAGPIE_ID}.{field}={json.dumps(value)}"])
         command = ["codex", *args[:pos], *flags, *args[pos:]]
     if key:
         env[options["env_key"]] = key
